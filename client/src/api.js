@@ -288,7 +288,8 @@ export function computeSynergies(characterElements) {
   const counts = {};
   for (const el of characterElements) {
     if (!el) continue;
-    const standard = ELEMENT_LABELS[el] || el;
+    const standard = normalizeElement(el);
+    if (!standard) continue;
     counts[standard] = (counts[standard] || 0) + 1;
   }
 
@@ -548,6 +549,137 @@ export async function deleteWishlistItem(id) {
 }
 
 // -------------------------------------------------------------
+// GESTION UNIFIÉE DU VOYAGEUR / VOYAGEUSE (AETHER / LUMINE)
+// -------------------------------------------------------------
+export const TRAVELER_CANONICAL_ID = 10000005;
+export const TRAVELER_RAW_IDS = [10000005, 10000007];
+export const TRAVELER_DEFAULT_ELEMENTS = ['Anemo', 'Geo', 'Electro', 'Dendro', 'Hydro', 'Pyro'];
+
+export function getRawCharacterId(charOrId) {
+  if (charOrId === null || charOrId === undefined) return 0;
+  const rawStr = typeof charOrId === 'object' ? String(charOrId.id ?? '') : String(charOrId);
+  const baseStr = rawStr.replace('avatar_', '').split('-')[0];
+  const num = Number(baseStr);
+  if (!Number.isInteger(num) || num <= 0) return 0;
+  if (TRAVELER_RAW_IDS.includes(num)) return TRAVELER_CANONICAL_ID;
+  return num;
+}
+
+export function isTravelerCharacter(charOrId) {
+  if (!charOrId) return false;
+  if (typeof charOrId === 'object' && charOrId.is_traveler) return true;
+  const rawStr = typeof charOrId === 'object' ? String(charOrId.id ?? '') : String(charOrId);
+  const baseNum = Number(rawStr.replace('avatar_', '').split('-')[0]);
+  return TRAVELER_RAW_IDS.includes(baseNum);
+}
+
+export function consolidateCatalogCharacters(characters, travelerPrefs = { gender: 'boy', element: 'Pyro' }) {
+  const gender = travelerPrefs?.gender === 'girl' ? 'girl' : 'boy';
+  const nonTravelers = [];
+  const travelerEntries = [];
+  const detectedElements = new Set();
+  let boyIcon = 'UI_AvatarIcon_PlayerBoy';
+  let girlIcon = 'UI_AvatarIcon_PlayerGirl';
+
+  for (const c of characters || []) {
+    if (isTravelerCharacter(c)) {
+      travelerEntries.push(c);
+      const baseNum = Number(String(c.id || '').replace('avatar_', '').split('-')[0]);
+      if (baseNum === 10000005 && c.icon) boyIcon = c.icon;
+      if (baseNum === 10000007 && c.icon) girlIcon = c.icon;
+      const normEl = normalizeElement(c.element);
+      if (normEl && normEl !== 'None') {
+        detectedElements.add(normEl);
+      }
+    } else {
+      nonTravelers.push(c);
+    }
+  }
+
+  if (travelerEntries.length === 0) {
+    return nonTravelers;
+  }
+
+  const orderedElements = ['Anemo', 'Geo', 'Electro', 'Dendro', 'Hydro', 'Pyro', 'Cryo'];
+  const availableElements = detectedElements.size > 0
+    ? orderedElements.filter(el => detectedElements.has(el))
+    : [...TRAVELER_DEFAULT_ELEMENTS];
+
+  const preferredEl = normalizeElement(travelerPrefs?.element);
+  const activeElement = availableElements.includes(preferredEl)
+    ? preferredEl
+    : (availableElements[availableElements.length - 1] || 'Pyro');
+
+  const unifiedTraveler = {
+    id: `avatar_${TRAVELER_CANONICAL_ID}`,
+    category: 'character',
+    name: gender === 'girl' ? 'Voyageuse' : 'Voyageur',
+    element: activeElement,
+    rarity: 5,
+    weapon_type: 'WEAPON_SWORD_ONE_HAND',
+    icon: gender === 'girl' ? girlIcon : boyIcon,
+    is_traveler: true,
+    traveler_gender: gender,
+    traveler_icons: { boy: boyIcon, girl: girlIcon },
+    available_elements: availableElements
+  };
+
+  return [...nonTravelers, unifiedTraveler].sort((a, b) => {
+    if (b.rarity !== a.rarity) return b.rarity - a.rarity;
+    return (a.name || '').localeCompare(b.name || '', 'fr');
+  });
+}
+
+export function matchesElementFilter(char, selectedElement) {
+  if (!selectedElement || selectedElement === 'ALL') return true;
+  const target = normalizeElement(selectedElement);
+  if (char?.is_traveler && Array.isArray(char.available_elements)) {
+    return char.available_elements.includes(target);
+  }
+  return normalizeElement(char?.element) === target;
+}
+
+export function getEffectiveCharacterElement(char, loadout = null) {
+  if (char?.is_traveler && loadout?.element) {
+    return normalizeElement(loadout.element);
+  }
+  return normalizeElement(char?.element);
+}
+
+export async function fetchTravelerSettings() {
+  try {
+    const res = await fetch(`${API_BASE}/settings/traveler`);
+    if (res.ok) return res.json();
+  } catch {
+    // Fallback sur les valeurs par défaut
+  }
+  return { gender: 'boy', element: 'Pyro' };
+}
+
+export async function updateTravelerSettings(data) {
+  const res = await fetch(`${API_BASE}/settings/traveler`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  return res.json();
+}
+
+// Formatage propre du DPS d'équipe (facultatif)
+export function formatTeamDps(rawDps) {
+  if (rawDps === null || rawDps === undefined) return '';
+  const trimmed = String(rawDps).trim();
+  if (!trimmed) return '';
+  const digitsOnly = trimmed.replace(/\s+/g, '');
+  if (/^\d+$/.test(digitsOnly)) {
+    const formatted = Number(digitsOnly).toLocaleString('fr-FR').replace(/\u202f|\u00a0/g, ' ');
+    return `${formatted} DPS`;
+  }
+  if (/dps/i.test(trimmed)) return trimmed;
+  return `${trimmed} DPS`;
+}
+
+// -------------------------------------------------------------
 // FILTRAGE AVANCÉ DE PERSONNAGES & ARMES (ROADMAP DE VŒUX)
 // -------------------------------------------------------------
 export function filterWishCharacters(characters, { query = '', element = 'ALL', rarity = 'ALL', weapon = 'ALL', ownershipFilter = 'ALL', ownership = {} } = {}) {
@@ -558,18 +690,16 @@ export function filterWishCharacters(characters, { query = '', element = 'ALL', 
     .trim();
 
   return (characters || []).filter(c => {
-    const rawId = Number(String(c.id).replace('avatar_', ''));
+    const rawId = getRawCharacterId(c);
     const isOwned = Boolean(ownership[rawId]?.is_owned);
 
     // Filtre statut de possession
     if (ownershipFilter === 'OWNED' && !isOwned) return false;
     if (ownershipFilter === 'NOT_OWNED' && isOwned) return false;
 
-    // Filtre élément canonique
-    if (element !== 'ALL') {
-      const normCharEl = normalizeElement(c.element);
-      const normFilterEl = normalizeElement(element);
-      if (normCharEl !== normFilterEl) return false;
+    // Filtre élément canonique (supporte le Voyageur multi-éléments)
+    if (!matchesElementFilter(c, element)) {
+      return false;
     }
 
     // Filtre rareté

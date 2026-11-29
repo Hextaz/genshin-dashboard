@@ -5,12 +5,15 @@ import {
   ELEMENT_COLORS,
   ELEMENT_LABELS,
   getElementIconUrl,
-  WEAPON_LABELS,
-  WEAPON_SVGS,
   createTeam,
   updateTeam,
   deleteTeam,
-  normalizeElement
+  getRawCharacterId,
+  matchesElementFilter,
+  getEffectiveCharacterElement,
+  formatTeamDps,
+  computeSynergies,
+  parseMainStats
 } from '../api.js';
 
 const props = defineProps({
@@ -42,12 +45,12 @@ const props = defineProps({
 
 const emit = defineEmits(['refresh-teams']);
 
-// Map des personnages par id numérique
+// Map des personnages par id numérique canonique
 const charactersMap = computed(() => {
   const map = {};
   for (const c of props.characters) {
-    const rawId = Number(c.id.replace('avatar_', ''));
-    map[rawId] = c;
+    const rawId = getRawCharacterId(c);
+    if (rawId) map[rawId] = c;
   }
   return map;
 });
@@ -85,7 +88,79 @@ function getLoadoutsForCharacter(charId) {
   return props.loadouts.filter(l => l.character_id === Number(charId));
 }
 
+function getSlotElement(team, slotNum) {
+  const cid = team[`slot${slotNum}_character_id`];
+  const char = charactersMap.value[cid];
+  if (!char) return '';
+  const lid = team[`slot${slotNum}_loadout_id`];
+  const loadout = lid ? loadoutsMap.value[lid] : null;
+  return getEffectiveCharacterElement(char, loadout);
+}
 
+// -------------------------------------------------------------
+// MODALE DÉTAILS D'UNE TEAM (ONGLETS COMPOSITION / NOTES)
+// -------------------------------------------------------------
+const detailTeamId = ref(null);
+const detailTab = ref('composition'); // 'composition' | 'notes'
+const detailEditDps = ref('');
+const detailEditNotes = ref('');
+const detailSaving = ref(false);
+const detailSaved = ref(false);
+
+const detailTeam = computed(() => {
+  if (!detailTeamId.value) return null;
+  return props.teams.find(t => t.id === detailTeamId.value) || null;
+});
+
+const detailTeamSynergies = computed(() => {
+  if (!detailTeam.value) return { resonances: [], reactions: [] };
+  const elements = [1, 2, 3, 4]
+    .map(s => getSlotElement(detailTeam.value, s))
+    .filter(Boolean);
+  return computeSynergies(elements);
+});
+
+function openTeamDetails(team, initialTab = 'composition') {
+  detailTeamId.value = team.id;
+  detailTab.value = initialTab;
+  detailEditDps.value = team.dps || '';
+  detailEditNotes.value = team.notes || '';
+  detailSaved.value = false;
+}
+
+function closeTeamDetails() {
+  detailTeamId.value = null;
+}
+
+async function saveTeamDetailsNotes() {
+  const team = detailTeam.value;
+  if (!team) return;
+  detailSaving.value = true;
+  detailSaved.value = false;
+  try {
+    await updateTeam(team.id, {
+      name: team.name,
+      description: team.description || '',
+      dps: detailEditDps.value.trim() || null,
+      notes: detailEditNotes.value,
+      slot1_character_id: team.slot1_character_id,
+      slot1_loadout_id: team.slot1_loadout_id,
+      slot2_character_id: team.slot2_character_id,
+      slot2_loadout_id: team.slot2_loadout_id,
+      slot3_character_id: team.slot3_character_id,
+      slot3_loadout_id: team.slot3_loadout_id,
+      slot4_character_id: team.slot4_character_id,
+      slot4_loadout_id: team.slot4_loadout_id
+    });
+    emit('refresh-teams');
+    detailSaved.value = true;
+    setTimeout(() => { detailSaved.value = false; }, 2200);
+  } catch (err) {
+    console.error('Erreur sauvegarde notes/DPS équipe:', err);
+  } finally {
+    detailSaving.value = false;
+  }
+}
 
 // -------------------------------------------------------------
 // MODALE DE SÉLECTION DU BUILD POUR UN PERSONNAGE D'UNE TEAM
@@ -108,7 +183,9 @@ async function selectBuildForTeam(buildId) {
   const { team, slotNum } = activeBuildPicker.value;
   const payload = {
     name: team.name,
-    description: team.description,
+    description: team.description || '',
+    dps: team.dps || null,
+    notes: team.notes || '',
     slot1_character_id: team.slot1_character_id,
     slot1_loadout_id: slotNum === 1 ? buildId : team.slot1_loadout_id,
     slot2_character_id: team.slot2_character_id,
@@ -141,6 +218,8 @@ const editorSearchQuery = ref('');
 const editorForm = ref({
   name: 'Nouvelle Team',
   description: '',
+  dps: '',
+  notes: '',
   slots: [null, null, null, null] // [{ character_id, loadout_id }, ...]
 });
 
@@ -152,12 +231,15 @@ function openNewTeamModal() {
   editorForm.value = {
     name: 'Nouvelle Team',
     description: '',
+    dps: '',
+    notes: '',
     slots: [null, null, null, null]
   };
   showEditModal.value = true;
 }
 
 function openEditTeamModal(team) {
+  detailTeamId.value = null;
   editingTeamId.value = team.id;
   editorActiveSlot.value = 1;
   editorElementFilter.value = 'ALL';
@@ -165,6 +247,8 @@ function openEditTeamModal(team) {
   editorForm.value = {
     name: team.name,
     description: team.description || '',
+    dps: team.dps || '',
+    notes: team.notes || '',
     slots: [1, 2, 3, 4].map(s => {
       const cid = team[`slot${s}_character_id`];
       const lid = team[`slot${s}_loadout_id`];
@@ -176,19 +260,21 @@ function openEditTeamModal(team) {
 
 const editorFilteredCharacters = computed(() => {
   return props.characters.filter(c => {
-    if (editorElementFilter.value !== 'ALL') {
-      if (normalizeElement(c.element) !== normalizeElement(editorElementFilter.value)) return false;
+    if (!matchesElementFilter(c, editorElementFilter.value)) {
+      return false;
     }
     if (editorSearchQuery.value.trim()) {
       const q = editorSearchQuery.value.toLowerCase().trim();
-      if (!c.name.toLowerCase().includes(q)) return false;
+      const nameMatch = c.name.toLowerCase().includes(q);
+      const travelerAlias = c.is_traveler && ('voyageur'.includes(q) || 'voyageuse'.includes(q) || 'aether'.includes(q) || 'lumine'.includes(q));
+      if (!nameMatch && !travelerAlias) return false;
     }
     return true;
   });
 });
 
 function pickCharacterForEditor(char) {
-  const rawId = Number(char.id.replace('avatar_', ''));
+  const rawId = getRawCharacterId(char);
   const currentSlotIndex = editorActiveSlot.value - 1;
 
   if (editorForm.value.slots[currentSlotIndex]?.character_id === rawId) {
@@ -221,6 +307,8 @@ async function saveEditorTeam() {
   const payload = {
     name: editorForm.value.name.trim() || 'Team sans nom',
     description: editorForm.value.description,
+    dps: editorForm.value.dps.trim() || null,
+    notes: editorForm.value.notes || '',
     slot1_character_id: editorForm.value.slots[0]?.character_id || null,
     slot1_loadout_id: editorForm.value.slots[0]?.loadout_id || null,
     slot2_character_id: editorForm.value.slots[1]?.character_id || null,
@@ -256,7 +344,7 @@ async function deleteEditorTeam() {
       <div>
         <span class="sub-kicker">VUE 2 · COMPOSITIONS</span>
         <h2 class="view-main-title">Presets de Teams</h2>
-        <p class="view-main-desc">Vos équipes enregistrées, leurs armes et sets d'artéfacts associés.</p>
+        <p class="view-main-desc">Vos équipes enregistrées, leurs armes, sets d'artéfacts, DPS testés et notes.</p>
       </div>
 
       <button type="button" class="btn-create-team" @click="openNewTeamModal">
@@ -277,18 +365,44 @@ async function deleteEditorTeam() {
         <div class="team-title-row">
           <div class="team-title-wrap">
             <h3 class="team-name">{{ team.name }}</h3>
-            <span class="team-meta-desc">
-              {{ [1, 2, 3, 4].filter(s => team[`slot${s}_character_id`]).length }}/4 personnages
-              <template v-if="team.description"> · {{ team.description }}</template>
-            </span>
+            <div class="team-sub-meta">
+              <span v-if="team.dps" class="team-dps-badge" title="DPS mesuré / estimé">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+                </svg>
+                {{ formatTeamDps(team.dps) }}
+              </span>
+              <span class="team-meta-desc">
+                {{ [1, 2, 3, 4].filter(s => team[`slot${s}_character_id`]).length }}/4 personnages
+                <template v-if="team.description"> · {{ team.description }}</template>
+              </span>
+            </div>
           </div>
 
-          <button type="button" class="btn-edit-team" @click="openEditTeamModal(team)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />
-            </svg>
-            Modifier
-          </button>
+          <div class="team-card-actions">
+            <button
+              type="button"
+              class="btn-details-team"
+              :class="{ 'has-notes': Boolean(team.notes && team.notes.trim()) }"
+              @click="openTeamDetails(team, 'composition')"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+                <line x1="16" y1="13" x2="8" y2="13" />
+                <line x1="16" y1="17" x2="8" y2="17" />
+              </svg>
+              <span>Détails</span>
+              <span v-if="team.notes && team.notes.trim()" class="notes-dot" title="Contient des notes"></span>
+            </button>
+
+            <button type="button" class="btn-edit-team" @click="openEditTeamModal(team)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 20h4L19 9l-4-4L4 16v4zM13.5 6.5l4 4" />
+              </svg>
+              Modifier
+            </button>
+          </div>
         </div>
 
           <!-- 4 Slots Personnages avec Équipements complets -->
@@ -305,8 +419,8 @@ async function deleteEditorTeam() {
                   <div
                     class="avatar-circle-ring"
                     :style="{
-                      borderColor: ELEMENT_COLORS[charactersMap[team[`slot${s}_character_id`]].element],
-                      boxShadow: `0 0 16px ${ELEMENT_COLORS[charactersMap[team[`slot${s}_character_id`]].element]}40`
+                      borderColor: ELEMENT_COLORS[getSlotElement(team, s)],
+                      boxShadow: `0 0 16px ${ELEMENT_COLORS[getSlotElement(team, s)]}40`
                     }"
                   >
                     <img
@@ -317,8 +431,8 @@ async function deleteEditorTeam() {
                   </div>
 
                   <!-- Insigne de l'élément officiel -->
-                  <div class="slot-mini-el" :style="{ borderColor: ELEMENT_COLORS[charactersMap[team[`slot${s}_character_id`]].element] }">
-                    <img :src="getElementIconUrl(charactersMap[team[`slot${s}_character_id`]].element)" class="slot-mini-el-img" />
+                  <div class="slot-mini-el" :style="{ borderColor: ELEMENT_COLORS[getSlotElement(team, s)] }">
+                    <img :src="getElementIconUrl(getSlotElement(team, s))" class="slot-mini-el-img" />
                   </div>
                 </div>
 
@@ -376,9 +490,9 @@ async function deleteEditorTeam() {
                   type="button"
                   class="slot-loadout-pill"
                   :style="{
-                    color: ELEMENT_COLORS[charactersMap[team[`slot${s}_character_id`]].element],
-                    background: `${ELEMENT_COLORS[charactersMap[team[`slot${s}_character_id`]].element]}15`,
-                    borderColor: `${ELEMENT_COLORS[charactersMap[team[`slot${s}_character_id`]].element]}40`
+                    color: ELEMENT_COLORS[getSlotElement(team, s)],
+                    background: `${ELEMENT_COLORS[getSlotElement(team, s)]}15`,
+                    borderColor: `${ELEMENT_COLORS[getSlotElement(team, s)]}40`
                   }"
                   title="Cliquer pour choisir un autre build"
                   @click="openBuildPicker(team, s)"
@@ -413,7 +527,188 @@ async function deleteEditorTeam() {
     </div>
 
     <!-- ============================================================= -->
-    <!-- MODALE DE SÉLECTION DU BUILD D'UN PERSONNAGE (DEMANDE UTILISATEUR) -->
+    <!-- MODALE DÉTAILS D'UN PRESET DE TEAM (COMPOSITION + ONGLET NOTES) -->
+    <!-- ============================================================= -->
+    <div
+      v-if="detailTeam"
+      class="modal-backdrop"
+      @click.self="closeTeamDetails"
+    >
+      <div class="team-details-card">
+        <div class="details-header">
+          <div class="details-title-block">
+            <h2 class="editor-title">{{ detailTeam.name }}</h2>
+            <div class="details-header-meta">
+              <span v-if="detailTeam.dps" class="team-dps-badge">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+                </svg>
+                {{ formatTeamDps(detailTeam.dps) }}
+              </span>
+              <span class="details-sub-count">
+                {{ [1, 2, 3, 4].filter(s => detailTeam[`slot${s}_character_id`]).length }}/4 personnages
+              </span>
+            </div>
+          </div>
+
+          <div class="details-header-actions">
+            <button type="button" class="btn-edit-team" @click="openEditTeamModal(detailTeam)">
+              Modifier
+            </button>
+            <button type="button" class="btn-close-modal" @click="closeTeamDetails">✕</button>
+          </div>
+        </div>
+
+        <!-- Onglets Détails : Composition / Notes -->
+        <div class="details-tabs">
+          <button
+            type="button"
+            :class="['details-tab-btn', { active: detailTab === 'composition' }]"
+            @click="detailTab = 'composition'"
+          >
+            Composition & Synergies
+          </button>
+          <button
+            type="button"
+            :class="['details-tab-btn', { active: detailTab === 'notes' }]"
+            @click="detailTab = 'notes'"
+          >
+            <span>Notes & DPS</span>
+            <span v-if="detailTeam.notes && detailTeam.notes.trim()" class="notes-dot"></span>
+          </button>
+        </div>
+
+        <!-- Contenu Onglet 1 : Composition -->
+        <div v-if="detailTab === 'composition'" class="details-tab-body">
+          <div class="details-members-list">
+            <div
+              v-for="s in [1, 2, 3, 4]"
+              :key="s"
+              class="details-member-row"
+            >
+              <template v-if="detailTeam[`slot${s}_character_id`] && charactersMap[detailTeam[`slot${s}_character_id`]]">
+                <div
+                  class="details-member-avatar"
+                  :style="{ borderColor: ELEMENT_COLORS[getSlotElement(detailTeam, s)] }"
+                >
+                  <img :src="getIconUrl(charactersMap[detailTeam[`slot${s}_character_id`]].icon)" class="avatar-img" />
+                </div>
+
+                <div class="details-member-info">
+                  <div class="details-member-head">
+                    <strong>{{ charactersMap[detailTeam[`slot${s}_character_id`]].name }}</strong>
+                    <span class="slot-constellation-badge">
+                      C{{ ownership[detailTeam[`slot${s}_character_id`]]?.constellation || 0 }}
+                    </span>
+                    <span class="details-member-el" :style="{ color: ELEMENT_COLORS[getSlotElement(detailTeam, s)] }">
+                      <img :src="getElementIconUrl(getSlotElement(detailTeam, s))" class="details-mini-el" />
+                      {{ ELEMENT_LABELS[getSlotElement(detailTeam, s)] || getSlotElement(detailTeam, s) }}
+                    </span>
+                  </div>
+
+                  <div
+                    v-if="detailTeam[`slot${s}_loadout_id`] && loadoutsMap[detailTeam[`slot${s}_loadout_id`]]"
+                    class="details-member-gear"
+                  >
+                    <span class="details-build-tag">
+                      {{ loadoutsMap[detailTeam[`slot${s}_loadout_id`]].name }}
+                    </span>
+                    <span v-if="weaponsMap[loadoutsMap[detailTeam[`slot${s}_loadout_id`]].weapon_id]" class="details-gear-txt">
+                      · {{ weaponsMap[loadoutsMap[detailTeam[`slot${s}_loadout_id`]].weapon_id].name }} (R{{ loadoutsMap[detailTeam[`slot${s}_loadout_id`]].weapon_refinement || 1 }})
+                    </span>
+                    <span v-if="relicsMap[loadoutsMap[detailTeam[`slot${s}_loadout_id`]].artifact_set_1_id]" class="details-gear-txt">
+                      · {{ relicsMap[loadoutsMap[detailTeam[`slot${s}_loadout_id`]].artifact_set_1_id].name }}
+                      <template v-if="loadoutsMap[detailTeam[`slot${s}_loadout_id`]].artifact_set_2_id && relicsMap[loadoutsMap[detailTeam[`slot${s}_loadout_id`]].artifact_set_2_id]">
+                        (2p) + {{ relicsMap[loadoutsMap[detailTeam[`slot${s}_loadout_id`]].artifact_set_2_id].name }} (2p)
+                      </template>
+                      <template v-else> (4p)</template>
+                    </span>
+                    <div v-if="parseMainStats(loadoutsMap[detailTeam[`slot${s}_loadout_id`]].main_stats)" class="details-stats-line">
+                      ⏳ {{ parseMainStats(loadoutsMap[detailTeam[`slot${s}_loadout_id`]].main_stats).sands }}
+                      · 🍷 {{ parseMainStats(loadoutsMap[detailTeam[`slot${s}_loadout_id`]].main_stats).goblet }}
+                      · 👑 {{ parseMainStats(loadoutsMap[detailTeam[`slot${s}_loadout_id`]].main_stats).circlet }}
+                    </div>
+                  </div>
+                  <div v-else class="details-member-gear empty">Aucun build assigné</div>
+                </div>
+              </template>
+              <template v-else>
+                <span class="details-empty-slot">Slot {{ s }} vide</span>
+              </template>
+            </div>
+          </div>
+
+          <!-- Synergies élémentaires (Résonances & Réactions) -->
+          <div
+            v-if="detailTeamSynergies.resonances.length > 0 || detailTeamSynergies.reactions.length > 0"
+            class="details-synergies-box"
+          >
+            <div v-if="detailTeamSynergies.resonances.length > 0" class="synergy-group">
+              <span class="synergy-label">Résonances actives</span>
+              <div class="synergy-pills">
+                <span
+                  v-for="res in detailTeamSynergies.resonances"
+                  :key="res.element"
+                  class="synergy-pill"
+                  :style="{ borderColor: `${res.color}55`, color: res.color }"
+                >
+                  <strong>{{ res.name }}</strong> · {{ res.desc }}
+                </span>
+              </div>
+            </div>
+
+            <div v-if="detailTeamSynergies.reactions.length > 0" class="synergy-group">
+              <span class="synergy-label">Réactions possibles</span>
+              <div class="synergy-pills">
+                <span
+                  v-for="rx in detailTeamSynergies.reactions"
+                  :key="rx.name"
+                  class="synergy-pill"
+                  :style="{ borderColor: `${rx.color}55`, color: rx.color }"
+                >
+                  {{ rx.name }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Contenu Onglet 2 : Notes & DPS (édition rapide facultative) -->
+        <div v-else class="details-tab-body">
+          <form class="details-notes-form" @submit.prevent="saveTeamDetailsNotes">
+            <label class="form-label">
+              <span>DPS de la team après tests (facultatif)</span>
+              <input
+                v-model="detailEditDps"
+                type="text"
+                class="form-input"
+                placeholder="ex: 85000, 92.5k, ~110k (C0R1)..."
+              />
+            </label>
+
+            <label class="form-label">
+              <span>Notes, rotations & conditions de test (facultatif)</span>
+              <textarea
+                v-model="detailEditNotes"
+                rows="7"
+                class="form-textarea"
+                placeholder="ex: Rotation : Furina EQ -> Xilonen E N2 -> Bennett EQ -> Mavuika Q CA...&#10;ER recommandée, remarques sur les tests DPS..."
+              ></textarea>
+            </label>
+
+            <div class="details-notes-footer">
+              <span v-if="detailSaved" class="save-confirm-text">✓ Enregistré</span>
+              <button type="submit" class="btn-submit" :disabled="detailSaving">
+                {{ detailSaving ? 'Enregistrement...' : 'Enregistrer les notes' }}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================================================= -->
+    <!-- MODALE DE SÉLECTION DU BUILD D'UN PERSONNAGE -->
     <!-- ============================================================= -->
     <div
       v-if="activeBuildPicker"
@@ -440,13 +735,19 @@ async function deleteEditorTeam() {
 
         <div class="picker-builds-list">
           <div
-            v-for="b in getLoadoutsForCharacter(activeBuildPicker.character ? Number(activeBuildPicker.character.id.replace('avatar_', '')) : 0)"
+            v-for="b in getLoadoutsForCharacter(activeBuildPicker.character ? getRawCharacterId(activeBuildPicker.character) : 0)"
             :key="b.id"
             :class="['build-option-card', { active: activeBuildPicker.currentLoadoutId === b.id }]"
             @click="selectBuildForTeam(b.id)"
           >
             <div class="build-option-top">
               <div class="build-option-name-wrap">
+                <img
+                  v-if="activeBuildPicker.character?.is_traveler && b.element"
+                  :src="getElementIconUrl(b.element)"
+                  :alt="ELEMENT_LABELS[b.element] || b.element"
+                  class="picker-build-el-icon"
+                />
                 <span class="build-option-name">{{ b.name }}</span>
                 <span v-if="activeBuildPicker.currentLoadoutId === b.id" class="active-badge">✓ Actif</span>
               </div>
@@ -469,7 +770,7 @@ async function deleteEditorTeam() {
 
               <!-- Artéfact Set 1 -->
               <div v-if="relicsMap[b.artifact_set_1_id]" class="gear-detail-pill">
-                <img :src="getIconUrl(relicsMap[b.artifact_set_1_id].icon)" class="gear-detail-img" />
+                <img :src="getIconUrl(relicsMap[b.artifact_set_1_id].icon, 'reliquary')" class="gear-detail-img" />
                 <div class="gear-detail-info">
                   <span class="gear-title">{{ relicsMap[b.artifact_set_1_id].name }}</span>
                   <span class="gear-meta">{{ b.artifact_set_2_id ? 'Bonus 2 pièces' : 'Bonus 4 pièces' }}</span>
@@ -478,7 +779,7 @@ async function deleteEditorTeam() {
 
               <!-- Artéfact Set 2 (si 2+2) -->
               <div v-if="b.artifact_set_2_id && relicsMap[b.artifact_set_2_id]" class="gear-detail-pill">
-                <img :src="getIconUrl(relicsMap[b.artifact_set_2_id].icon)" class="gear-detail-img" />
+                <img :src="getIconUrl(relicsMap[b.artifact_set_2_id].icon, 'reliquary')" class="gear-detail-img" />
                 <div class="gear-detail-info">
                   <span class="gear-title">{{ relicsMap[b.artifact_set_2_id].name }}</span>
                   <span class="gear-meta">Bonus 2 pièces</span>
@@ -488,7 +789,7 @@ async function deleteEditorTeam() {
           </div>
 
           <div
-            v-if="getLoadoutsForCharacter(activeBuildPicker.character ? Number(activeBuildPicker.character.id.replace('avatar_', '')) : 0).length === 0"
+            v-if="getLoadoutsForCharacter(activeBuildPicker.character ? getRawCharacterId(activeBuildPicker.character) : 0).length === 0"
             class="empty-picker-notice"
           >
             <p>Aucun build n'est encore configuré pour {{ activeBuildPicker.character?.name }}.</p>
@@ -513,7 +814,7 @@ async function deleteEditorTeam() {
         </div>
 
         <form class="team-editor-form" @submit.prevent="saveEditorTeam">
-          <div class="editor-field-row">
+          <div class="editor-field-row two-cols">
             <label class="form-label">
               <span>Nom de la team</span>
               <input
@@ -522,6 +823,16 @@ async function deleteEditorTeam() {
                 class="form-input"
                 placeholder="ex: Raiden National, Freeze Ayaka, Neuvillette Hyper..."
                 required
+              />
+            </label>
+
+            <label class="form-label dps-field">
+              <span>DPS testé (facultatif)</span>
+              <input
+                v-model="editorForm.dps"
+                type="text"
+                class="form-input"
+                placeholder="ex: 85000 ou 92k"
               />
             </label>
           </div>
@@ -573,6 +884,19 @@ async function deleteEditorTeam() {
             </div>
           </div>
 
+          <!-- Notes facultatives -->
+          <div class="editor-field-row">
+            <label class="form-label">
+              <span>Notes & Rotation (facultatif)</span>
+              <textarea
+                v-model="editorForm.notes"
+                rows="2"
+                class="form-textarea"
+                placeholder="ex: Rotation, conditions du test DPS, recharge d'énergie conseillée..."
+              ></textarea>
+            </label>
+          </div>
+
           <!-- Grille de sélection des personnages sans aucun <select> -->
           <div class="editor-roster-section">
             <div class="editor-roster-header">
@@ -619,7 +943,7 @@ async function deleteEditorTeam() {
                 :key="char.id"
                 type="button"
                 :class="['roster-char-item', {
-                  selected: editorForm.slots.some(s => s?.character_id === Number(char.id.replace('avatar_', '')))
+                  selected: editorForm.slots.some(s => s?.character_id === getRawCharacterId(char))
                 }]"
                 @click="pickCharacterForEditor(char)"
               >
@@ -1551,9 +1875,360 @@ async function deleteEditorTeam() {
   cursor: pointer;
 }
 
+.btn-submit:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+/* Badge DPS sous le nom de la team & boutons d'action */
+.team-sub-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-top: 0.15rem;
+}
+
+.team-dps-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #F3C552;
+  background: rgba(243, 197, 82, 0.12);
+  border: 1px solid rgba(243, 197, 82, 0.38);
+  padding: 0.15rem 0.55rem;
+  border-radius: 6px;
+  line-height: 1.3;
+}
+
+.team-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.btn-details-team {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 0.4rem 0.8rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-details-team:hover {
+  color: var(--accent-mint);
+  border-color: var(--accent-mint);
+}
+
+.btn-details-team.has-notes {
+  border-color: rgba(124, 240, 208, 0.35);
+  color: #D7E5E2;
+}
+
+.notes-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-mint);
+  display: inline-block;
+  box-shadow: 0 0 6px var(--accent-mint);
+}
+
+/* Modale Détails d'un preset de team */
+.team-details-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  width: 100%;
+  max-width: 720px;
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+
+.details-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem 1rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.details-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.details-header-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.details-sub-count {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.details-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.details-tabs {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.65rem 1.5rem 0;
+  border-bottom: 1px solid var(--border-subtle);
+  background: rgba(11, 13, 18, 0.35);
+}
+
+.details-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 1rem;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.details-tab-btn:hover {
+  color: var(--text-main);
+}
+
+.details-tab-btn.active {
+  color: var(--accent-mint);
+  border-bottom-color: var(--accent-mint);
+}
+
+.details-tab-body {
+  padding: 1.25rem 1.5rem 1.5rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.details-members-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.details-member-row {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.details-member-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--bg-dark);
+}
+
+.details-member-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.details-member-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.92rem;
+  color: var(--text-main);
+}
+
+.details-member-el {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.details-mini-el {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
+}
+
+.details-member-gear {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.details-member-gear.empty {
+  font-style: italic;
+  color: var(--text-dim);
+}
+
+.details-build-tag {
+  color: var(--accent-mint);
+  font-weight: 600;
+}
+
+.details-gear-txt {
+  color: var(--text-muted);
+}
+
+.details-stats-line {
+  width: 100%;
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  margin-top: 0.15rem;
+}
+
+.details-empty-slot {
+  font-size: 0.82rem;
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.details-synergies-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem 1rem;
+  background: rgba(11, 13, 18, 0.45);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.synergy-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.synergy-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+}
+
+.synergy-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.synergy-pill {
+  font-size: 0.76rem;
+  padding: 0.2rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid;
+  background: rgba(18, 21, 28, 0.8);
+}
+
+/* Formulaire Notes & DPS dans la modale Détails + Éditeur */
+.details-notes-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.form-textarea {
+  width: 100%;
+  background: var(--bg-dark);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  padding: 0.65rem 0.85rem;
+  outline: none;
+  resize: vertical;
+}
+
+.form-textarea:focus {
+  border-color: var(--accent-mint);
+}
+
+.details-notes-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.save-confirm-text {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--accent-mint);
+}
+
+.editor-field-row.two-cols {
+  display: grid;
+  grid-template-columns: 1fr 200px;
+  gap: 0.85rem;
+}
+
+.picker-build-el-icon {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
 @media (max-width: 900px) {
   .team-slots-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .editor-field-row.two-cols {
+    grid-template-columns: 1fr;
+  }
+  .team-title-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.75rem;
   }
 }
 

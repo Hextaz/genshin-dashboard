@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted } from 'vue';
 import Navbar from './components/Navbar.vue';
 import CharactersView from './views/CharactersView.vue';
 import TeamsView from './views/TeamsView.vue';
@@ -12,13 +12,19 @@ import {
   fetchLoadouts,
   fetchOwnership,
   updateOwnership,
-  fetchSignatureWeapons
+  fetchSignatureWeapons,
+  fetchTravelerSettings,
+  updateTravelerSettings,
+  consolidateCatalogCharacters
 } from './api.js';
 
 const currentView = ref('characters');
 const loading = ref(true);
 
-const characters = ref([]);
+const rawCharacters = ref([]);
+const travelerSettings = ref({ gender: 'boy', element: 'Pyro' });
+const characters = computed(() => consolidateCatalogCharacters(rawCharacters.value, travelerSettings.value));
+
 const weapons = ref([]);
 const reliquaries = ref([]);
 const teams = ref([]);
@@ -27,24 +33,40 @@ const ownership = ref({});
 
 async function loadAllData() {
   try {
-    const [allCatalog, loadedTeams, loadedLoadouts, loadedOwnership] = await Promise.all([
+    const [allCatalog, loadedTeams, loadedLoadouts, loadedOwnership, loadedTraveler] = await Promise.all([
       fetchCatalog(),
       fetchTeams(),
       fetchLoadouts(),
       fetchOwnership(),
+      fetchTravelerSettings(),
       fetchSignatureWeapons()
     ]);
 
-    characters.value = allCatalog.filter(i => i.category === 'character');
+    rawCharacters.value = allCatalog.filter(i => i.category === 'character');
     weapons.value = allCatalog.filter(i => i.category === 'weapon');
     reliquaries.value = allCatalog.filter(i => i.category === 'reliquary');
     teams.value = loadedTeams;
     loadouts.value = loadedLoadouts;
     ownership.value = loadedOwnership || {};
+    if (loadedTraveler) {
+      travelerSettings.value = {
+        gender: loadedTraveler.gender || 'boy',
+        element: loadedTraveler.element || 'Pyro'
+      };
+    }
   } catch (err) {
     console.error('Erreur chargement données:', err);
   } finally {
     loading.value = false;
+  }
+}
+
+async function handleUpdateTraveler(patch) {
+  travelerSettings.value = { ...travelerSettings.value, ...patch };
+  try {
+    await updateTravelerSettings(patch);
+  } catch (err) {
+    console.error('Erreur mise à jour préférences Voyageur:', err);
   }
 }
 
@@ -105,7 +127,7 @@ onMounted(() => {
     <main class="main-content">
       <div v-if="loading" class="loading-state">
         <div class="loading-spinner"></div>
-        <p>Connexion à Lordi & Chargement des données Genshin...</p>
+        <p>Chargement des données Genshin...</p>
       </div>
 
       <template v-else>
@@ -117,9 +139,11 @@ onMounted(() => {
           :reliquaries="reliquaries"
           :loadouts="loadouts"
           :ownership="ownership"
+          :traveler-settings="travelerSettings"
           @refresh-loadouts="refreshLoadouts"
           @toggle-ownership="toggleOwnership"
           @update-constellation="updateConstellation"
+          @update-traveler="handleUpdateTraveler"
         />
 
         <!-- Vue 2: Presets d'Équipes -->
@@ -165,8 +189,8 @@ onMounted(() => {
 
     <footer class="app-footer">
       <div class="footer-container">
-        <span>Genshin Dashboard • Hébergé sur Serveur Lordi (Windows 11)</span>
-        <span class="footer-meta">Exposition Cloudflare Zero Trust • Port 3002</span>
+        <span>Genshin Dashboard • Teyvat Hub</span>
+        <span class="footer-meta">Vue 3 · Hono · SQLite</span>
       </div>
     </footer>
   </div>

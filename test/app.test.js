@@ -606,4 +606,157 @@ describe('Genshin Dashboard - Tests du Domaine & SQLite', () => {
     });
     assert.equal(resDeletePlanner404.status, 404);
   });
+
+  it('devrait unifier les entrées Voyageur/Voyageuse en un seul personnage avec genre et élément par build', async () => {
+    const {
+      consolidateCatalogCharacters,
+      getRawCharacterId,
+      matchesElementFilter,
+      getEffectiveCharacterElement,
+      TRAVELER_CANONICAL_ID
+    } = await import('../client/src/api.js');
+
+    const rawCatalog = [
+      { id: 'avatar_10000005-anemo', category: 'character', name: 'Voyageur', element: 'Wind', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_PlayerBoy' },
+      { id: 'avatar_10000005-dendro', category: 'character', name: 'Voyageur', element: 'Grass', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_PlayerBoy' },
+      { id: 'avatar_10000005-pyro', category: 'character', name: 'Voyageur', element: 'Fire', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_PlayerBoy' },
+      { id: 'avatar_10000007-anemo', category: 'character', name: 'Voyageuse', element: 'Wind', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_PlayerGirl' },
+      { id: 'avatar_10000007-dendro', category: 'character', name: 'Voyageuse', element: 'Grass', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_PlayerGirl' },
+      { id: 'avatar_10000007-pyro', category: 'character', name: 'Voyageuse', element: 'Fire', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_PlayerGirl' },
+      { id: 'avatar_10000089', category: 'character', name: 'Furina', element: 'Hydro', rarity: 5, weapon_type: 'WEAPON_SWORD_ONE_HAND', icon: 'UI_AvatarIcon_Furina' }
+    ];
+
+    // 1. Consolidation en 2 personnages uniques (Furina + 1 seul Voyageur)
+    const boyList = consolidateCatalogCharacters(rawCatalog, { gender: 'boy', element: 'Dendro' });
+    assert.equal(boyList.length, 2);
+    const boy = boyList.find(c => c.is_traveler);
+    assert.ok(boy);
+    assert.equal(boy.id, `avatar_${TRAVELER_CANONICAL_ID}`);
+    assert.equal(boy.name, 'Voyageur');
+    assert.equal(boy.icon, 'UI_AvatarIcon_PlayerBoy');
+    assert.equal(boy.element, 'Dendro');
+    assert.deepEqual(boy.available_elements, ['Anemo', 'Dendro', 'Pyro']);
+
+    // 2. Bascule Lumine (Voyageuse)
+    const girlList = consolidateCatalogCharacters(rawCatalog, { gender: 'girl', element: 'Pyro' });
+    const girl = girlList.find(c => c.is_traveler);
+    assert.equal(girl.name, 'Voyageuse');
+    assert.equal(girl.icon, 'UI_AvatarIcon_PlayerGirl');
+    assert.equal(girl.element, 'Pyro');
+
+    // 3. Parsing sûr des IDs (plus aucun NaN sur les variantes -element)
+    assert.equal(getRawCharacterId('avatar_10000005-dendro'), TRAVELER_CANONICAL_ID);
+    assert.equal(getRawCharacterId('avatar_10000007-pyro'), TRAVELER_CANONICAL_ID);
+    assert.equal(getRawCharacterId({ id: 'avatar_10000089' }), 10000089);
+
+    // 4. Filtre multi-éléments et élément effectif selon le build
+    assert.equal(matchesElementFilter(boy, 'Pyro'), true);
+    assert.equal(matchesElementFilter(boy, 'Dendro'), true);
+    assert.equal(matchesElementFilter(boy, 'Cryo'), false);
+    assert.equal(getEffectiveCharacterElement(boy, { element: 'Pyro' }), 'Pyro');
+    assert.equal(getEffectiveCharacterElement(boy, null), 'Dendro');
+  });
+
+  it('devrait formater le DPS facultatif des teams et calculer correctement les synergies Anémo/Électro/Géo', async () => {
+    const { formatTeamDps, computeSynergies } = await import('../client/src/api.js');
+
+    assert.equal(formatTeamDps('85000'), '85 000 DPS');
+    assert.equal(formatTeamDps('92.5k'), '92.5k DPS');
+    assert.equal(formatTeamDps('110k DPS'), '110k DPS');
+    assert.equal(formatTeamDps(''), '');
+    assert.equal(formatTeamDps(null), '');
+
+    const syn = computeSynergies(['Wind', 'Anémo', 'Electric', 'Grass']);
+    assert.equal(syn.resonances.length, 1);
+    assert.equal(syn.resonances[0].element, 'Anemo');
+    assert.ok(syn.reactions.some(r => r.name === 'Stimulation'));
+  });
+
+  it('devrait persister les préférences Voyageur, l\'élément des builds et les DPS/Notes facultatifs des teams via API REST', async () => {
+    const { default: app } = await import('../server/index.js');
+
+    // 1. Préférences Voyageur (PUT / GET + validation 400)
+    const resBadGender = await app.request('/api/settings/traveler', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gender: 'invalid' })
+    });
+    assert.equal(resBadGender.status, 400);
+
+    const resSetTraveler = await app.request('/api/settings/traveler', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ gender: 'girl', element: 'Dendro' })
+    });
+    assert.equal(resSetTraveler.status, 200);
+
+    const resGetTraveler = await app.request('/api/settings/traveler');
+    assert.equal(resGetTraveler.status, 200);
+    const travelerJson = await resGetTraveler.json();
+    assert.equal(travelerJson.gender, 'girl');
+    assert.equal(travelerJson.element, 'Dendro');
+
+    // 2. Loadout avec élément spécifique pour le Voyageur
+    const resCreateTravLoadout = await app.request('/api/loadouts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        character_id: 10000005,
+        character_name: 'Voyageuse',
+        name: 'Support Dendro',
+        element: 'Dendro'
+      })
+    });
+    assert.equal(resCreateTravLoadout.status, 201);
+    const { id: travLoadoutId } = await resCreateTravLoadout.json();
+
+    const resListTravLoadouts = await app.request('/api/loadouts?character_id=10000005');
+    const travLoadouts = await resListTravLoadouts.json();
+    const createdBuild = travLoadouts.find(l => l.id === travLoadoutId);
+    assert.ok(createdBuild);
+    assert.equal(createdBuild.element, 'Dendro');
+    await app.request(`/api/loadouts/${travLoadoutId}`, { method: 'DELETE' });
+
+    // 3. Team preset avec DPS et Notes facultatifs
+    const resCreateTeam = await app.request('/api/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Mavuika Melt',
+        dps: '115000',
+        notes: 'Rotation : Xilonen E N2 -> Bennett EQ -> Citlali EQ -> Mavuika Q CA'
+      })
+    });
+    assert.equal(resCreateTeam.status, 201);
+    const { id: teamId } = await resCreateTeam.json();
+
+    const resTeams = await app.request('/api/teams');
+    const allTeams = await resTeams.json();
+    const savedTeam = allTeams.find(t => t.id === teamId);
+    assert.ok(savedTeam);
+    assert.equal(savedTeam.dps, '115000');
+    assert.equal(savedTeam.notes, 'Rotation : Xilonen E N2 -> Bennett EQ -> Citlali EQ -> Mavuika Q CA');
+
+    // Mise à jour DPS et notes (vidage facultatif)
+    const resUpdateTeam = await app.request(`/api/teams/${teamId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'Mavuika Melt',
+        dps: '',
+        notes: ''
+      })
+    });
+    assert.equal(resUpdateTeam.status, 200);
+
+    const resTeamsAfter = await app.request('/api/teams');
+    const updatedTeam = (await resTeamsAfter.json()).find(t => t.id === teamId);
+    assert.equal(updatedTeam.dps, null);
+    assert.equal(updatedTeam.notes, '');
+
+    // Nettoyage + vérification 404 sur team inexistante
+    await app.request(`/api/teams/${teamId}`, { method: 'DELETE' });
+    const resTeam404 = await app.request('/api/teams/non_existent_team_id', { method: 'DELETE' });
+    assert.equal(resTeam404.status, 404);
+  });
 });

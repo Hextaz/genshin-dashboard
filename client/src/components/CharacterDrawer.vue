@@ -15,7 +15,9 @@ import {
   updateLoadout,
   deleteLoadout,
   getSignatureWeaponId,
-  parseMainStats
+  parseMainStats,
+  getRawCharacterId,
+  TRAVELER_DEFAULT_ELEMENTS
 } from '../api.js';
 import WeaponPickerModal from './WeaponPickerModal.vue';
 import ArtifactPickerModal from './ArtifactPickerModal.vue';
@@ -40,10 +42,14 @@ const props = defineProps({
   constellation: {
     type: Number,
     default: 0
+  },
+  travelerSettings: {
+    type: Object,
+    default: () => ({ gender: 'boy', element: 'Pyro' })
   }
 });
 
-const emit = defineEmits(['close', 'loadouts-updated', 'toggle-ownership']);
+const emit = defineEmits(['close', 'loadouts-updated', 'toggle-ownership', 'update-traveler']);
 
 const loadouts = ref([]);
 const activeIndex = ref(0);
@@ -55,6 +61,7 @@ const activeArtifactSlotIndex = ref(0);
 const formData = ref({
   id: null,
   name: 'Nouveau Build',
+  element: null,
   weapon_id: null,
   weapon_refinement: 1,
   artifact_set_1_id: null,
@@ -63,6 +70,28 @@ const formData = ref({
   main_stats: { sands: SANDS_STATS[0], goblet: GOBLET_STATS[0], circlet: CIRCLET_STATS[0] },
   notes: ''
 });
+
+const travelerElements = computed(() => {
+  return props.character?.available_elements?.length
+    ? props.character.available_elements
+    : TRAVELER_DEFAULT_ELEMENTS;
+});
+
+const displayedElement = computed(() => {
+  if (props.character?.is_traveler) {
+    return formData.value.element || props.character.element || 'Pyro';
+  }
+  return props.character?.element || 'Anemo';
+});
+
+function selectTravelerGender(gender) {
+  emit('update-traveler', { gender });
+}
+
+function selectBuildElement(el) {
+  formData.value.element = el;
+  emit('update-traveler', { element: el });
+}
 
 // Map des armes et sets
 const weaponsMap = computed(() => {
@@ -86,7 +115,7 @@ const relicsMap = computed(() => {
 async function loadBuilds() {
   if (!props.character) return;
   loading.value = true;
-  const rawId = Number(props.character.id.replace('avatar_', ''));
+  const rawId = getRawCharacterId(props.character);
   try {
     const list = await fetchLoadouts(rawId);
     loadouts.value = list;
@@ -102,7 +131,7 @@ async function loadBuilds() {
   }
 }
 
-watch(() => props.character, () => {
+watch(() => props.character?.id, () => {
   loadBuilds();
 }, { immediate: true });
 
@@ -119,6 +148,7 @@ function selectBuild(index) {
   formData.value = {
     id: b.id,
     name: b.name,
+    element: props.character?.is_traveler ? (b.element || props.character.element || 'Pyro') : null,
     weapon_id: b.weapon_id,
     weapon_refinement: b.weapon_refinement || 1,
     artifact_set_1_id: b.artifact_set_1_id,
@@ -140,6 +170,7 @@ function initNewBuild() {
   formData.value = {
     id: null,
     name: `Build ${loadouts.value.length + 1}`,
+    element: props.character?.is_traveler ? (props.character.element || 'Pyro') : null,
     weapon_id: defaultWeaponId,
     weapon_refinement: 1,
     artifact_set_1_id: defaultRelicId,
@@ -181,11 +212,12 @@ function onArtifactPicked(relicId) {
 }
 
 async function handleSave() {
-  const rawCharId = Number(props.character.id.replace('avatar_', ''));
+  const rawCharId = getRawCharacterId(props.character);
   const payload = {
     character_id: rawCharId,
     character_name: props.character.name,
     name: formData.value.name.trim() || 'Build sans nom',
+    element: props.character?.is_traveler ? (formData.value.element || props.character.element) : null,
     weapon_id: formData.value.weapon_id,
     weapon_refinement: formData.value.weapon_refinement,
     artifact_set_1_id: formData.value.artifact_set_1_id,
@@ -221,7 +253,7 @@ async function handleDelete() {
 </script>
 
 <template>
-  <aside class="character-drawer" :style="{ '--hero-color': ELEMENT_COLORS[character.element] || '#7CF0D0' }">
+  <aside class="character-drawer" :style="{ '--hero-color': ELEMENT_COLORS[displayedElement] || '#7CF0D0' }">
     <!-- Barre néon lumineuse supérieure -->
     <div class="top-glow-bar"></div>
 
@@ -240,8 +272,8 @@ async function handleDelete() {
             <h2 class="hero-name">{{ character.name }}</h2>
             <div class="hero-meta">
               <span class="meta-element">
-                <img :src="getElementIconUrl(character.element)" class="el-icon-img" />
-                {{ ELEMENT_LABELS[character.element] || character.element }}
+                <img :src="getElementIconUrl(displayedElement)" class="el-icon-img" />
+                {{ ELEMENT_LABELS[displayedElement] || displayedElement }}
               </span>
               <span class="meta-sep">·</span>
               <span class="meta-weapon">
@@ -262,6 +294,27 @@ async function handleDelete() {
         <button type="button" class="btn-close" @click="$emit('close')" title="Fermer la fiche">✕</button>
       </div>
 
+      <!-- Sélecteur Aether / Lumine (uniquement pour le Voyageur) -->
+      <div v-if="character.is_traveler" class="traveler-gender-bar">
+        <span class="section-title">JUMEAU</span>
+        <div class="gender-toggle">
+          <button
+            type="button"
+            :class="['gender-btn', { active: travelerSettings.gender !== 'girl' }]"
+            @click="selectTravelerGender('boy')"
+          >
+            Aether (Voyageur)
+          </button>
+          <button
+            type="button"
+            :class="['gender-btn', { active: travelerSettings.gender === 'girl' }]"
+            @click="selectTravelerGender('girl')"
+          >
+            Lumine (Voyageuse)
+          </button>
+        </div>
+      </div>
+
       <!-- Onglets des Builds (Loadouts) -->
       <div class="section-block">
         <div class="section-head">
@@ -278,7 +331,13 @@ async function handleDelete() {
             :class="['build-tab', { active: activeIndex === i }]"
             @click="selectBuild(i)"
           >
-            {{ b.name }}
+            <img
+              v-if="character.is_traveler && b.element"
+              :src="getElementIconUrl(b.element)"
+              :alt="ELEMENT_LABELS[b.element] || b.element"
+              class="build-tab-el-icon"
+            />
+            <span>{{ b.name }}</span>
           </button>
         </div>
       </div>
@@ -295,6 +354,24 @@ async function handleDelete() {
             placeholder="ex: DPS Burst, Hyperbloom ME..."
             required
           />
+        </div>
+
+        <!-- Sélecteur d'élément du build (uniquement pour le Voyageur) -->
+        <div v-if="character.is_traveler" class="section-block">
+          <span class="section-title">ÉLÉMENT DE CE BUILD</span>
+          <div class="traveler-element-pills">
+            <button
+              v-for="el in travelerElements"
+              :key="el"
+              type="button"
+              :class="['traveler-el-pill', { active: formData.element === el }]"
+              :style="formData.element === el ? { borderColor: ELEMENT_COLORS[el], color: ELEMENT_COLORS[el], background: `${ELEMENT_COLORS[el]}18` } : {}"
+              @click="selectBuildElement(el)"
+            >
+              <img :src="getElementIconUrl(el)" :alt="ELEMENT_LABELS[el] || el" class="traveler-el-icon" />
+              <span>{{ ELEMENT_LABELS[el] || el }}</span>
+            </button>
+          </div>
         </div>
 
         <!-- Section Arme avec raffinement R1-R5 en un clic -->
@@ -1151,5 +1228,91 @@ async function handleDelete() {
 
 .btn-save:hover {
   filter: brightness(1.1);
+}
+
+/* Contrôles spécifiques Voyageur / Voyageuse */
+.traveler-gender-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 8px;
+  background: #0F1218;
+  border: 1px solid #1F2430;
+}
+
+.gender-toggle {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.gender-btn {
+  height: 26px;
+  padding: 0 0.65rem;
+  border-radius: 6px;
+  border: 1px solid #262B38;
+  background: transparent;
+  color: #8F97AA;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.gender-btn:hover {
+  color: #E7E9EE;
+  border-color: #3A4256;
+}
+
+.gender-btn.active {
+  color: #7CF0D0;
+  background: rgba(124, 240, 208, 0.12);
+  border-color: #7CF0D0;
+}
+
+.build-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.build-tab-el-icon {
+  width: 13px;
+  height: 13px;
+  object-fit: contain;
+}
+
+.traveler-element-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.traveler-el-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 28px;
+  padding: 0 0.6rem;
+  border-radius: 6px;
+  border: 1px solid #262B38;
+  background: #0F1218;
+  color: #8F97AA;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.traveler-el-pill:hover {
+  color: #E7E9EE;
+  border-color: #3A4256;
+}
+
+.traveler-el-icon {
+  width: 14px;
+  height: 14px;
+  object-fit: contain;
 }
 </style>

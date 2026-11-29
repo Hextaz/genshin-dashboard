@@ -1,4 +1,4 @@
-# Genshin Dashboard • Lordi Edition
+# Genshin Dashboard • Teyvat Hub
 
 Mini dashboard personnel ultra-léger dédié à Genshin Impact, conçu pour tourner 24/7 sur une machine à ressources limitées (serveur personnel Windows 11, Intel Celeron, 4 Go de RAM) avec une contrainte de consommation mémoire minimale (< 50 Mo de RAM).
 
@@ -78,7 +78,7 @@ npm run dev:server
 npm run dev
 ```
 
-### 4. Déploiement sur le serveur "Lordi" (Windows 11)
+### 4. Déploiement en production (Windows 11)
 
 ```bash
 # 1. Compiler le frontend SPA

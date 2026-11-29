@@ -10,7 +10,8 @@ import {
   fetchEndgame,
   saveEndgame,
   fetchAbyssMeta,
-  normalizeElement
+  getRawCharacterId,
+  matchesElementFilter
 } from '../api.js';
 
 const props = defineProps({
@@ -81,8 +82,8 @@ const setup = ref({
 const charactersMap = computed(() => {
   const map = {};
   for (const c of props.characters) {
-    const rawId = Number(c.id.replace('avatar_', ''));
-    map[rawId] = c;
+    const rawId = getRawCharacterId(c);
+    if (rawId) map[rawId] = c;
   }
   return map;
 });
@@ -123,7 +124,8 @@ function getLoadoutsForCharacter(charId) {
 // Chargement des données Endgame
 async function loadEndgameSetup() {
   try {
-    const data = await fetchEndgame(currentMode.value);
+    const res = await fetchEndgame(currentMode.value);
+    const data = res?.data;
     if (data && typeof data === 'object') {
       setup.value = {
         team1: Array.isArray(data.team1) ? data.team1 : [null, null, null, null],
@@ -246,7 +248,7 @@ function applyBuildForSlot(buildId) {
 }
 
 function pickCharacterFromRoster(char) {
-  const rawId = Number(char.id.replace('avatar_', ''));
+  const rawId = getRawCharacterId(char);
   const { teamKey, slotIndex } = activeSlot.value;
 
   if (setup.value[teamKey][slotIndex]?.character_id === rawId) {
@@ -337,12 +339,12 @@ async function handleManualSave() {
 
 const filteredRoster = computed(() => {
   return props.characters.filter(c => {
-    const rawId = Number(c.id.replace('avatar_', ''));
+    const rawId = getRawCharacterId(c);
     if (rosterStatusFilter.value === 'OWNED') {
       if (!props.ownership[rawId]?.is_owned) return false;
     }
-    if (rosterElementFilter.value !== 'ALL') {
-      if (normalizeElement(c.element) !== normalizeElement(rosterElementFilter.value)) return false;
+    if (!matchesElementFilter(c, rosterElementFilter.value)) {
+      return false;
     }
     if (rosterWeaponFilter.value !== 'ALL') {
       if (c.weapon_type !== rosterWeaponFilter.value) return false;
@@ -352,7 +354,9 @@ const filteredRoster = computed(() => {
     }
     if (rosterSearchQuery.value.trim()) {
       const q = rosterSearchQuery.value.toLowerCase().trim();
-      if (!c.name.toLowerCase().includes(q)) return false;
+      const nameMatch = c.name.toLowerCase().includes(q);
+      const travelerAlias = c.is_traveler && ('voyageur'.includes(q) || 'voyageuse'.includes(q) || 'aether'.includes(q) || 'lumine'.includes(q));
+      if (!nameMatch && !travelerAlias) return false;
     }
     return true;
   });
@@ -775,11 +779,11 @@ const filteredRoster = computed(() => {
             :class="[
               'roster-card',
               {
-                assigned: characterTeamOwners[Number(char.id.replace('avatar_', ''))]?.length > 0,
-                locked: getOtherTeamAssignment(Number(char.id.replace('avatar_', '')), activeSlot.teamKey)
+                assigned: characterTeamOwners[getRawCharacterId(char)]?.length > 0,
+                locked: getOtherTeamAssignment(getRawCharacterId(char), activeSlot.teamKey)
               }
             ]"
-            :disabled="Boolean(getOtherTeamAssignment(Number(char.id.replace('avatar_', '')), activeSlot.teamKey))"
+            :disabled="Boolean(getOtherTeamAssignment(getRawCharacterId(char), activeSlot.teamKey))"
             @click="pickCharacterFromRoster(char)"
           >
             <div
@@ -801,26 +805,26 @@ const filteredRoster = computed(() => {
             <div class="roster-name-row">
               <span class="roster-name">{{ char.name }}</span>
               <span
-                v-if="ownership[Number(char.id.replace('avatar_', ''))]?.is_owned"
+                v-if="ownership[getRawCharacterId(char)]?.is_owned"
                 class="roster-constellation-badge"
               >
-                C{{ ownership[Number(char.id.replace('avatar_', ''))]?.constellation || 0 }}
+                C{{ ownership[getRawCharacterId(char)]?.constellation || 0 }}
               </span>
             </div>
 
             <!-- Badge d'assignation ou de blocage -->
             <span
-              v-if="getOtherTeamAssignment(Number(char.id.replace('avatar_', '')), activeSlot.teamKey)"
+              v-if="getOtherTeamAssignment(getRawCharacterId(char), activeSlot.teamKey)"
               class="roster-badge badge-locked"
             >
-              T{{ getOtherTeamAssignment(Number(char.id.replace('avatar_', '')), activeSlot.teamKey) }}
+              T{{ getOtherTeamAssignment(getRawCharacterId(char), activeSlot.teamKey) }}
             </span>
 
             <span
-              v-else-if="characterTeamOwners[Number(char.id.replace('avatar_', ''))]?.length > 0"
+              v-else-if="characterTeamOwners[getRawCharacterId(char)]?.length > 0"
               class="roster-badge badge-assigned"
             >
-              T{{ characterTeamOwners[Number(char.id.replace('avatar_', ''))][0] + 1 }}
+              T{{ characterTeamOwners[getRawCharacterId(char)][0] + 1 }}
             </span>
           </button>
 
@@ -932,7 +936,7 @@ const filteredRoster = computed(() => {
 
         <div class="picker-builds-list">
           <div
-            v-for="b in getLoadoutsForCharacter(activeBuildPicker.character ? Number(activeBuildPicker.character.id.replace('avatar_', '')) : 0)"
+            v-for="b in getLoadoutsForCharacter(activeBuildPicker.character ? getRawCharacterId(activeBuildPicker.character) : 0)"
             :key="b.id"
             :class="['build-option-card', { active: activeBuildPicker.currentLoadoutId === b.id }]"
             @click="applyBuildForSlot(b.id)"
@@ -961,7 +965,7 @@ const filteredRoster = computed(() => {
 
               <!-- Artéfact Set 1 -->
               <div v-if="relicsMap[b.artifact_set_1_id]" class="gear-detail-pill">
-                <img :src="getIconUrl(relicsMap[b.artifact_set_1_id].icon)" class="gear-detail-img" />
+                <img :src="getIconUrl(relicsMap[b.artifact_set_1_id].icon, 'reliquary')" class="gear-detail-img" />
                 <div class="gear-detail-info">
                   <span class="gear-title">{{ relicsMap[b.artifact_set_1_id].name }}</span>
                   <span class="gear-meta">{{ b.artifact_set_2_id ? 'Bonus 2 pièces' : 'Bonus 4 pièces' }}</span>
@@ -970,7 +974,7 @@ const filteredRoster = computed(() => {
 
               <!-- Artéfact Set 2 (si 2+2) -->
               <div v-if="b.artifact_set_2_id && relicsMap[b.artifact_set_2_id]" class="gear-detail-pill">
-                <img :src="getIconUrl(relicsMap[b.artifact_set_2_id].icon)" class="gear-detail-img" />
+                <img :src="getIconUrl(relicsMap[b.artifact_set_2_id].icon, 'reliquary')" class="gear-detail-img" />
                 <div class="gear-detail-info">
                   <span class="gear-title">{{ relicsMap[b.artifact_set_2_id].name }}</span>
                   <span class="gear-meta">Bonus 2 pièces</span>
@@ -980,7 +984,7 @@ const filteredRoster = computed(() => {
           </div>
 
           <div
-            v-if="getLoadoutsForCharacter(activeBuildPicker.character ? Number(activeBuildPicker.character.id.replace('avatar_', '')) : 0).length === 0"
+            v-if="getLoadoutsForCharacter(activeBuildPicker.character ? getRawCharacterId(activeBuildPicker.character) : 0).length === 0"
             class="empty-picker-notice"
           >
             <p>Aucun build n'est encore configuré pour {{ activeBuildPicker.character?.name }}.</p>

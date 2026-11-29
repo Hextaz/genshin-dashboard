@@ -152,5 +152,8 @@ addColumnIfNotExists('wish_roadmap', 'priority_tier', "TEXT DEFAULT 'S'");
 addColumnIfNotExists('upgrade_planner', 'talent_normal_current', "INTEGER DEFAULT 1");
 addColumnIfNotExists('upgrade_planner', 'talent_skill_current', "INTEGER DEFAULT 1");
 addColumnIfNotExists('upgrade_planner', 'talent_burst_current', "INTEGER DEFAULT 1");
+addColumnIfNotExists('character_loadouts', 'element', 'TEXT');
+addColumnIfNotExists('teams', 'dps', 'TEXT');
+addColumnIfNotExists('teams', 'notes', 'TEXT');
 
 export default db;

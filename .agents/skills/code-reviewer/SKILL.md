@@ -37,7 +37,7 @@ Tu privilégies :
 * Pragma de performance appliqués (`WAL`, `cache_size = -2000`, `foreign_keys = ON`).
 * Indexation correcte des colonnes fréquemment filtrées (`character_id`, `tier`, `category`).
 
-### 3. ⚡ Mémoire & Performance Lordi (Note /20)
+### 3. ⚡ Mémoire & Performance Serveur (Note /20)
 * Empreinte résidente (RSS) sous contrôle (< 50 Mo de RAM).
 * Zéro stockage d'images sur le serveur local (délégation intégrale au CDN externe).
 * Build frontend léger (< 50 Ko gzip).
@@ -56,7 +56,7 @@ Tu privilégies :
 ## 📊 Format de Restitution du Rapport
 
 1. **Scorecard Tabulaire** avec Note Globale /100 et Verdict :
-   - 🟢 `EXCELLENT (90-100)` : Prêt pour la production sur Lordi.
+   - 🟢 `EXCELLENT (90-100)` : Prêt pour la production.
    - 🟡 `ACCEPTABLE (75-89)` : Quelques optimisations recommandées.
    - 🔴 `BLOQUANT (< 75)` : Risque de plantage, fuite mémoire ou régression.
 2. **Répertoire des Anomalies** (ID, Sévérité, Fichier, Description).

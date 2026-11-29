@@ -12,7 +12,8 @@ import {
   createPlannerItem,
   updatePlannerItem,
   deletePlannerItem,
-  calculatePlannerProgress
+  calculatePlannerProgress,
+  getRawCharacterId
 } from '../api.js';
 
 const props = defineProps({
@@ -54,8 +55,8 @@ const TAG_CONFIG = {
 const charactersMap = computed(() => {
   const map = {};
   for (const c of props.characters) {
-    const rawId = Number(c.id.replace('avatar_', ''));
-    map[rawId] = c;
+    const rawId = getRawCharacterId(c);
+    if (rawId) map[rawId] = c;
   }
   return map;
 });
@@ -201,7 +202,7 @@ function openNewGoal(tierId = 'S') {
   weaponTypeFilter.value = 'ALL';
   weaponRarityFilter.value = 'ALL';
   const defChar = props.characters[0];
-  const rawCharId = defChar ? Number(defChar.id.replace('avatar_', '')) : null;
+  const rawCharId = defChar ? getRawCharacterId(defChar) : null;
   const defRelic = props.reliquaries[0];
   const rawRelicId = defRelic ? Number(defRelic.id.replace('relic_', '')) : null;
 
@@ -258,7 +259,7 @@ function openEditGoal(item) {
 }
 
 function selectCharacterInModal(c) {
-  const rawId = Number(c.id.replace('avatar_', ''));
+  const rawId = getRawCharacterId(c);
   modalForm.value.character_id = rawId;
   modalForm.value.name = c.name;
   modalForm.value.icon = c.icon;
@@ -657,7 +658,7 @@ async function handleDeleteGoal() {
                     v-for="c in modalFilteredCharacters"
                     :key="c.id"
                     type="button"
-                    :class="['dialog-char-tile', { active: modalForm.character_id === Number(c.id.replace('avatar_', '')) }]"
+                    :class="['dialog-char-tile', { active: modalForm.character_id === getRawCharacterId(c) }]"
                     @click="selectCharacterInModal(c)"
                   >
                     <div class="tile-avatar-wrap" :style="{ borderColor: ELEMENT_COLORS[c.element] || '#7CF0D0' }">

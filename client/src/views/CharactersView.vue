@@ -7,7 +7,8 @@ import {
   getElementIconUrl,
   WEAPON_LABELS,
   WEAPON_SVGS,
-  normalizeElement
+  getRawCharacterId,
+  matchesElementFilter
 } from '../api.js';
 import CharacterDrawer from '../components/CharacterDrawer.vue';
 
@@ -31,10 +32,14 @@ const props = defineProps({
   ownership: {
     type: Object,
     default: () => ({})
+  },
+  travelerSettings: {
+    type: Object,
+    default: () => ({ gender: 'boy', element: 'Pyro' })
   }
 });
 
-const emit = defineEmits(['refresh-loadouts', 'toggle-ownership', 'update-constellation']);
+const emit = defineEmits(['refresh-loadouts', 'toggle-ownership', 'update-constellation', 'update-traveler']);
 
 function getConstellation(charId) {
   return props.ownership[charId]?.constellation || 0;
@@ -53,7 +58,12 @@ const selectedElement = ref('ALL');
 const selectedWeapon = ref('ALL');
 const selectedRarity = ref('ALL');
 const statusFilter = ref('ALL'); // 'ALL', 'OWNED', 'HAS_BUILD'
-const activeCharacter = ref(null);
+const activeCharacterId = ref(null);
+
+const activeCharacter = computed(() => {
+  if (!activeCharacterId.value) return null;
+  return props.characters.find(c => c.id === activeCharacterId.value) || null;
+});
 
 const elementsList = ['ALL', 'Pyro', 'Hydro', 'Anemo', 'Electro', 'Dendro', 'Cryo', 'Geo'];
 const weaponsList = ['ALL', 'WEAPON_SWORD_ONE_HAND', 'WEAPON_CLAYMORE', 'WEAPON_POLE', 'WEAPON_BOW', 'WEAPON_CATALYST'];
@@ -67,10 +77,17 @@ const loadoutCountMap = computed(() => {
   return map;
 });
 
+function getCardElement(char) {
+  if (char.is_traveler && selectedElement.value !== 'ALL' && char.available_elements?.includes(selectedElement.value)) {
+    return selectedElement.value;
+  }
+  return char.element;
+}
+
 const filteredCharacters = computed(() => {
   return props.characters.filter(char => {
-    const rawId = Number(char.id.replace('avatar_', ''));
-    
+    const rawId = getRawCharacterId(char);
+
     // Filtre statut : possédés / avec build
     if (statusFilter.value === 'OWNED') {
       if (!props.ownership[rawId]?.is_owned) return false;
@@ -78,15 +95,19 @@ const filteredCharacters = computed(() => {
       if (!loadoutCountMap.value[rawId]) return false;
     }
 
-    // Recherche par nom
+    // Recherche par nom (accepte aussi Aether / Lumine / Voyageur / Voyageuse)
     if (searchQuery.value.trim()) {
-      const q = searchQuery.value.toLowerCase();
-      if (!char.name.toLowerCase().includes(q)) return false;
+      const q = searchQuery.value.toLowerCase().trim();
+      const nameMatch = char.name.toLowerCase().includes(q);
+      const travelerAliasMatch = char.is_traveler && (
+        'voyageur'.includes(q) || 'voyageuse'.includes(q) || 'aether'.includes(q) || 'lumine'.includes(q) || 'traveler'.includes(q)
+      );
+      if (!nameMatch && !travelerAliasMatch) return false;
     }
 
-    // Filtre élément
-    if (selectedElement.value !== 'ALL') {
-      if (normalizeElement(char.element) !== normalizeElement(selectedElement.value)) return false;
+    // Filtre élément (le Voyageur matche tous ses éléments débloqués)
+    if (!matchesElementFilter(char, selectedElement.value)) {
+      return false;
     }
 
     // Filtre arme
@@ -104,10 +125,10 @@ const filteredCharacters = computed(() => {
 });
 
 async function toggleCharacter(char) {
-  if (activeCharacter.value && activeCharacter.value.id === char.id) {
-    activeCharacter.value = null; // Recliquer ferme le volet
+  if (activeCharacterId.value === char.id) {
+    activeCharacterId.value = null; // Recliquer ferme le volet
   } else {
-    activeCharacter.value = char;
+    activeCharacterId.value = char.id;
     await nextTick();
     if (window.innerWidth <= 900) {
       const drawer = document.querySelector('.character-drawer');
@@ -235,9 +256,9 @@ async function toggleCharacter(char) {
             type="button"
             :class="['char-card card', {
               active: activeCharacter && activeCharacter.id === char.id,
-              owned: ownership[Number(char.id.replace('avatar_', ''))]?.is_owned
+              owned: ownership[getRawCharacterId(char)]?.is_owned
             }]"
-            :style="{ '--el-color': ELEMENT_COLORS[char.element] || '#7CF0D0' }"
+            :style="{ '--el-color': ELEMENT_COLORS[getCardElement(char)] || '#7CF0D0' }"
             @click="toggleCharacter(char)"
           >
             <!-- Bannière avec fond dégradé selon la rareté Genshin -->
@@ -245,16 +266,21 @@ async function toggleCharacter(char) {
               <!-- Étoile de possession en haut à gauche -->
               <button
                 type="button"
-                :class="['star-toggle-btn', { active: ownership[Number(char.id.replace('avatar_', ''))]?.is_owned }]"
+                :class="['star-toggle-btn', { active: ownership[getRawCharacterId(char)]?.is_owned }]"
                 title="Basculer possédé / non possédé"
-                @click.stop="$emit('toggle-ownership', Number(char.id.replace('avatar_', '')))"
+                @click.stop="$emit('toggle-ownership', getRawCharacterId(char))"
               >
                 ★
               </button>
 
               <!-- Insigne officiel Genshin en haut à droite -->
-              <div class="card-element-badge" :style="{ borderColor: ELEMENT_COLORS[char.element] }">
-                <img :src="getElementIconUrl(char.element)" :alt="ELEMENT_LABELS[char.element]" class="badge-el-img" />
+              <div
+                class="card-element-badge"
+                :class="{ 'is-traveler-badge': char.is_traveler }"
+                :style="{ borderColor: ELEMENT_COLORS[getCardElement(char)] }"
+                :title="char.is_traveler ? 'Multi-éléments (modifiable dans la fiche)' : (ELEMENT_LABELS[char.element] || char.element)"
+              >
+                <img :src="getElementIconUrl(getCardElement(char))" :alt="ELEMENT_LABELS[getCardElement(char)]" class="badge-el-img" />
               </div>
 
               <!-- Portrait Yatta (cadré sans rognage) -->
@@ -267,18 +293,18 @@ async function toggleCharacter(char) {
 
               <!-- Badge du nombre de builds en bas à gauche -->
               <span
-                v-if="loadoutCountMap[Number(char.id.replace('avatar_', ''))]"
+                v-if="loadoutCountMap[getRawCharacterId(char)]"
                 class="loadouts-badge"
               >
-                {{ loadoutCountMap[Number(char.id.replace('avatar_', ''))] }} build{{ loadoutCountMap[Number(char.id.replace('avatar_', ''))] > 1 ? 's' : '' }}
+                {{ loadoutCountMap[getRawCharacterId(char)] }} build{{ loadoutCountMap[getRawCharacterId(char)] > 1 ? 's' : '' }}
               </span>
 
               <!-- Incrémenteur / Décrémenteur de constellation en bas à droite -->
               <div
                 class="constellation-stepper"
                 :class="{
-                  'is-owned': ownership[Number(char.id.replace('avatar_', ''))]?.is_owned,
-                  'has-constellation': (ownership[Number(char.id.replace('avatar_', ''))]?.constellation || 0) > 0
+                  'is-owned': ownership[getRawCharacterId(char)]?.is_owned,
+                  'has-constellation': (ownership[getRawCharacterId(char)]?.constellation || 0) > 0
                 }"
                 @click.stop
               >
@@ -286,20 +312,20 @@ async function toggleCharacter(char) {
                   type="button"
                   class="cons-step-btn"
                   title="Diminuer constellation (-)"
-                  :disabled="getConstellation(Number(char.id.replace('avatar_', ''))) <= 0"
-                  @click.stop="handleConstellationChange(Number(char.id.replace('avatar_', '')), -1)"
+                  :disabled="getConstellation(getRawCharacterId(char)) <= 0"
+                  @click.stop="handleConstellationChange(getRawCharacterId(char), -1)"
                 >
                   −
                 </button>
                 <span class="cons-val-text">
-                  C{{ getConstellation(Number(char.id.replace('avatar_', ''))) }}
+                  C{{ getConstellation(getRawCharacterId(char)) }}
                 </span>
                 <button
                   type="button"
                   class="cons-step-btn"
                   title="Augmenter constellation (+)"
-                  :disabled="getConstellation(Number(char.id.replace('avatar_', ''))) >= 6"
-                  @click.stop="handleConstellationChange(Number(char.id.replace('avatar_', '')), 1)"
+                  :disabled="getConstellation(getRawCharacterId(char)) >= 6"
+                  @click.stop="handleConstellationChange(getRawCharacterId(char), 1)"
                 >
                   +
                 </button>
@@ -312,7 +338,7 @@ async function toggleCharacter(char) {
               <div class="char-sub">
                 <span class="rarity-text" :class="`text-rarity-${char.rarity}`">{{ char.rarity }}★</span>
                 <span class="dot-separator">•</span>
-                <span class="weapon-label">{{ WEAPON_LABELS[char.weapon_type] || '' }}</span>
+                <span class="weapon-label">{{ char.is_traveler ? 'Multi-éléments' : (WEAPON_LABELS[char.weapon_type] || '') }}</span>
               </div>
             </div>
           </button>
@@ -329,11 +355,13 @@ async function toggleCharacter(char) {
         :character="activeCharacter"
         :weapons="weapons"
         :reliquaries="reliquaries"
-        :is-owned="Boolean(ownership[Number(activeCharacter.id.replace('avatar_', ''))]?.is_owned)"
-        :constellation="getConstellation(Number(activeCharacter.id.replace('avatar_', '')))"
-        @close="activeCharacter = null"
+        :is-owned="Boolean(ownership[getRawCharacterId(activeCharacter)]?.is_owned)"
+        :constellation="getConstellation(getRawCharacterId(activeCharacter))"
+        :traveler-settings="travelerSettings"
+        @close="activeCharacterId = null"
         @loadouts-updated="$emit('refresh-loadouts')"
-        @toggle-ownership="$emit('toggle-ownership', Number(activeCharacter.id.replace('avatar_', '')))"
+        @toggle-ownership="$emit('toggle-ownership', getRawCharacterId(activeCharacter))"
+        @update-traveler="(patch) => $emit('update-traveler', patch)"
       />
     </div>
   </div>

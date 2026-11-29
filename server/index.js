@@ -144,8 +144,8 @@ app.post('/api/loadouts', async (c) => {
   }
   const id = body.id || crypto.randomUUID();
   const stmt = db.prepare(`
-    INSERT INTO character_loadouts (id, character_id, character_name, name, weapon_id, weapon_refinement, artifact_set_1_id, artifact_set_2_id, main_stats, notes)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO character_loadouts (id, character_id, character_name, name, weapon_id, weapon_refinement, artifact_set_1_id, artifact_set_2_id, main_stats, notes, element)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
@@ -157,7 +157,8 @@ app.post('/api/loadouts', async (c) => {
     body.artifact_set_1_id ? Number(body.artifact_set_1_id) : null,
     body.artifact_set_2_id ? Number(body.artifact_set_2_id) : null,
     normalizeMainStats(body.main_stats),
-    body.notes || ''
+    body.notes || '',
+    body.element || null
   );
   return c.json({ success: true, id }, 201);
 });
@@ -167,7 +168,7 @@ app.put('/api/loadouts/:id', async (c) => {
   const body = await c.req.json();
   const stmt = db.prepare(`
     UPDATE character_loadouts
-    SET name = ?, weapon_id = ?, weapon_refinement = ?, artifact_set_1_id = ?, artifact_set_2_id = ?, main_stats = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
+    SET name = ?, weapon_id = ?, weapon_refinement = ?, artifact_set_1_id = ?, artifact_set_2_id = ?, main_stats = ?, notes = ?, element = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
   `);
   const res = stmt.run(
@@ -178,6 +179,7 @@ app.put('/api/loadouts/:id', async (c) => {
     body.artifact_set_2_id ? Number(body.artifact_set_2_id) : null,
     normalizeMainStats(body.main_stats),
     body.notes || '',
+    body.element || null,
     id
   );
   if (res.changes === 0) {
@@ -215,14 +217,18 @@ app.get('/api/teams', (c) => {
 app.post('/api/teams', async (c) => {
   const body = await c.req.json();
   const id = body.id || crypto.randomUUID();
+  const dps = body.dps !== undefined && body.dps !== null ? String(body.dps).trim() : '';
+  const notes = body.notes !== undefined && body.notes !== null ? String(body.notes) : '';
   const stmt = db.prepare(`
-    INSERT INTO teams (id, name, description, slot1_character_id, slot1_loadout_id, slot2_character_id, slot2_loadout_id, slot3_character_id, slot3_loadout_id, slot4_character_id, slot4_loadout_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO teams (id, name, description, dps, notes, slot1_character_id, slot1_loadout_id, slot2_character_id, slot2_loadout_id, slot3_character_id, slot3_loadout_id, slot4_character_id, slot4_loadout_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   stmt.run(
     id,
     body.name || 'Nouvelle Équipe',
     body.description || '',
+    dps || null,
+    notes,
     body.slot1_character_id ? Number(body.slot1_character_id) : null,
     body.slot1_loadout_id || null,
     body.slot2_character_id ? Number(body.slot2_character_id) : null,
@@ -238,18 +244,22 @@ app.post('/api/teams', async (c) => {
 app.put('/api/teams/:id', async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json();
+  const dps = body.dps !== undefined && body.dps !== null ? String(body.dps).trim() : '';
+  const notes = body.notes !== undefined && body.notes !== null ? String(body.notes) : '';
   const stmt = db.prepare(`
     UPDATE teams
-    SET name = ?, description = ?,
+    SET name = ?, description = ?, dps = ?, notes = ?,
         slot1_character_id = ?, slot1_loadout_id = ?,
         slot2_character_id = ?, slot2_loadout_id = ?,
         slot3_character_id = ?, slot3_loadout_id = ?,
         slot4_character_id = ?, slot4_loadout_id = ?
     WHERE id = ?
   `);
-  stmt.run(
+  const res = stmt.run(
     body.name,
     body.description || '',
+    dps || null,
+    notes,
     body.slot1_character_id ? Number(body.slot1_character_id) : null,
     body.slot1_loadout_id || null,
     body.slot2_character_id ? Number(body.slot2_character_id) : null,
@@ -260,12 +270,18 @@ app.put('/api/teams/:id', async (c) => {
     body.slot4_loadout_id || null,
     id
   );
+  if (res.changes === 0) {
+    return c.json({ error: 'Équipe non trouvée' }, 404);
+  }
   return c.json({ success: true });
 });
 
 app.delete('/api/teams/:id', (c) => {
   const id = c.req.param('id');
-  db.prepare('DELETE FROM teams WHERE id = ?').run(id);
+  const res = db.prepare('DELETE FROM teams WHERE id = ?').run(id);
+  if (res.changes === 0) {
+    return c.json({ error: 'Équipe non trouvée' }, 404);
+  }
   return c.json({ success: true });
 });
 
@@ -509,6 +525,47 @@ app.post('/api/ownership/:id', async (c) => {
 });
 
 // ==========================================
+// 7b. PRÉFÉRENCES DU VOYAGEUR / VOYAGEUSE
+// ==========================================
+const ALLOWED_TRAVELER_GENDERS = ['boy', 'girl'];
+const ALLOWED_TRAVELER_ELEMENTS = ['Anemo', 'Geo', 'Electro', 'Dendro', 'Hydro', 'Pyro', 'Cryo'];
+
+app.get('/api/settings/traveler', (c) => {
+  const genderRow = db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('traveler_gender');
+  const elementRow = db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('traveler_element');
+  return c.json({
+    gender: ALLOWED_TRAVELER_GENDERS.includes(genderRow?.value) ? genderRow.value : 'boy',
+    element: ALLOWED_TRAVELER_ELEMENTS.includes(elementRow?.value) ? elementRow.value : 'Pyro'
+  });
+});
+
+app.put('/api/settings/traveler', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const upsert = db.prepare('INSERT OR REPLACE INTO app_metadata (key, value, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)');
+
+  if (body.gender !== undefined) {
+    if (!ALLOWED_TRAVELER_GENDERS.includes(body.gender)) {
+      return c.json({ error: 'Genre invalide (boy ou girl attendu)' }, 400);
+    }
+    upsert.run('traveler_gender', body.gender);
+  }
+  if (body.element !== undefined) {
+    if (!ALLOWED_TRAVELER_ELEMENTS.includes(body.element)) {
+      return c.json({ error: 'Élément invalide' }, 400);
+    }
+    upsert.run('traveler_element', body.element);
+  }
+
+  const genderRow = db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('traveler_gender');
+  const elementRow = db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('traveler_element');
+  return c.json({
+    success: true,
+    gender: genderRow?.value || 'boy',
+    element: elementRow?.value || 'Pyro'
+  });
+});
+
+// ==========================================
 // 8. FICHIERS STATIQUES DU FRONTEND SPA
 // ==========================================
 if (existsSync(distDir)) {
@@ -535,7 +592,7 @@ const isMain = !isTest;
 
 if (isMain) {
   checkAutoUpdate();
-  console.log(`[Lordi Server] Démarrage sur http://${host}:${port}...`);
+  console.log(`[Genshin Dashboard] Démarrage sur http://${host}:${port}...`);
   serve({
     fetch: app.fetch,
     port,

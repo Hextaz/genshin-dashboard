@@ -1,11 +1,11 @@
 ---
 name: memory-guardian
-description: Skill de surveillance et d'optimisation de la mémoire vive pour Genshin Dashboard. Garantit le respect absolu de la contrainte < 50 Mo de RAM sur le serveur Windows 11 / Intel Celeron (Lordi). Audite la taille du heap V8, la mémoire résidente (RSS), les options de garbage collection et les paramètres PM2.
+description: Skill de surveillance et d'optimisation de la mémoire vive pour Genshin Dashboard. Garantit le respect absolu de la contrainte < 50 Mo de RAM sur le serveur personnel (Windows 11 / Intel Celeron). Audite la taille du heap V8, la mémoire résidente (RSS), les options de garbage collection et les paramètres PM2.
 ---
 
 # 🛡️ Memory Guardian - Genshin Dashboard
 
-La contrainte d'exploitation sur la machine hôte ("Lordi", Windows 11, Intel Celeron, 4 Go RAM) impose un plafond strict : **le processus ne doit jamais excéder 50 Mo de RAM**.
+La contrainte d'exploitation sur la machine hôte (Windows 11, Intel Celeron, 4 Go RAM) impose un plafond strict : **le processus ne doit jamais excéder 50 Mo de RAM**.
 
 Ce skill fournit les outils et procédures d'audit pour garantir cette sobriété à chaque évolution du code.
 

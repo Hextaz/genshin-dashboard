@@ -28,7 +28,7 @@
 
 ## 🌐 Environnement d'Hébergement & Services Homelab (24/7)
 
-L'application tourne 24h/24 sur le serveur personnel **"Lordi"** sous Windows 11 (processeur Intel Celeron, 4 Go de RAM), accessible publiquement via **Cloudflare Zero Trust Tunnel** sur le port interne `localhost:3002`.
+L'application tourne 24h/24 sur le serveur personnel sous Windows 11 (processeur Intel Celeron, 4 Go de RAM), accessible publiquement via **Cloudflare Zero Trust Tunnel** sur le port interne `localhost:3002`.
 
 ### Services Homelab & Synergies
 

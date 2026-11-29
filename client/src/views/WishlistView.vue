@@ -13,7 +13,8 @@ import {
   deleteWishlistItem,
   reorderWishlist,
   filterWishCharacters,
-  filterWishWeapons
+  filterWishWeapons,
+  getRawCharacterId
 } from '../api.js';
 
 const props = defineProps({
@@ -210,7 +211,7 @@ function openModal() {
   const defChar = props.characters[0];
   addForm.value = {
     item_type: 'character',
-    item_id: defChar ? Number(defChar.id.replace('avatar_', '')) : null,
+    item_id: defChar ? getRawCharacterId(defChar) : null,
     name: defChar ? defChar.name : '',
     icon: defChar ? defChar.icon : '',
     constellation_level: 1,
@@ -238,7 +239,7 @@ function changeItemType(type) {
 }
 
 function selectCharForWish(c) {
-  addForm.value.item_id = Number(c.id.replace('avatar_', ''));
+  addForm.value.item_id = getRawCharacterId(c);
   addForm.value.name = c.name;
   addForm.value.icon = c.icon;
 }
@@ -792,7 +793,7 @@ async function handleSaveNewWish() {
                   <img :src="getIconUrl(c.icon)" class="avatar-img" />
                 </div>
                 <span class="tile-name">{{ c.name }}</span>
-                <span v-if="ownership[Number(c.id.replace('avatar_', ''))]?.is_owned" class="tile-owned-star" title="Possédé">★</span>
+                <span v-if="ownership[getRawCharacterId(c)]?.is_owned" class="tile-owned-star" title="Possédé">★</span>
               </button>
 
               <div v-if="filteredCharacters.length === 0" class="empty-filter-notice">

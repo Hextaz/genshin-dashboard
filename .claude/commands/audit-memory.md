@@ -1,4 +1,4 @@
-# Commande `/audit-memory` - Audit Mémoire & Benchmark Lordi
+# Commande `/audit-memory` - Audit Mémoire & Benchmark Serveur
 
 Vérifie l'empreinte résidente (RSS) du serveur sur le port 3002.
 

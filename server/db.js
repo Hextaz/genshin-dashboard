@@ -131,6 +131,22 @@ db.exec(`
     updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
+  -- Cache compact des coûts d'élévation/aptitudes (extraits des fiches Yatta, ~2 Ko par entrée)
+  CREATE TABLE IF NOT EXISTS material_costs (
+    kind TEXT NOT NULL,              -- 'character', 'weapon'
+    yatta_id TEXT NOT NULL,          -- '10000089', '10000005-pyro', '11514'
+    data_json TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (kind, yatta_id)
+  );
+
+  -- Stock de matériaux possédés (partagé entre tous les objectifs)
+  CREATE TABLE IF NOT EXISTS material_inventory (
+    material_id INTEGER PRIMARY KEY,
+    owned INTEGER NOT NULL DEFAULT 0 CHECK (owned >= 0),
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+
   CREATE TABLE IF NOT EXISTS character_signatures (
     character_id INTEGER PRIMARY KEY,
     weapon_id INTEGER NOT NULL,

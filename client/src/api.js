@@ -448,6 +448,42 @@ export async function deletePlannerItem(id) {
   return res.json();
 }
 
+// ---------------------------------------------------------
+// MATÉRIAUX DU PLANIFICATEUR & INVENTAIRE
+// ---------------------------------------------------------
+async function jsonOrThrow(res) {
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+  return body;
+}
+
+export async function fetchMaterialsPlan(tier = 'ALL') {
+  return jsonOrThrow(await fetch(`${API_BASE}/materials/plan?tier=${encodeURIComponent(tier)}`));
+}
+
+export async function updateInventoryItem(materialId, owned) {
+  return jsonOrThrow(await fetch(`${API_BASE}/inventory/${materialId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ owned })
+  }));
+}
+
+// Regroupe les matériaux par catégorie (ordre serveur) en appliquant l'inventaire local courant.
+export function groupMaterialsByCategory(rows, categories, inventory) {
+  return categories
+    .map(cat => {
+      const items = rows
+        .filter(r => r.category === cat.id)
+        .map(r => {
+          const owned = inventory[r.id] || 0;
+          return { ...r, owned, missing: Math.max(0, r.required - owned) };
+        });
+      return { ...cat, items, missingCount: items.filter(i => i.missing > 0).length };
+    })
+    .filter(group => group.items.length > 0);
+}
+
 // Calcul adaptatif et intelligent de la progression des objectifs
 export function calculatePlannerProgress(item) {
   if (!item) return { done: 0, total: 1, pct: 0, completed: false };

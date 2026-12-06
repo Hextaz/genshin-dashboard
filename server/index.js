@@ -7,6 +7,16 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import db from './db.js';
+import {
+  extractCosts,
+  computeRequirements,
+  sumRequirements,
+  applyInventory,
+  yattaIdForGoal,
+  fetchYattaDetail,
+  CATEGORY_ORDER,
+  CATEGORY_LABELS
+} from './materials.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const distDir = join(__dirname, '../dist');
@@ -365,6 +375,84 @@ app.delete('/api/planner/:id', (c) => {
     return c.json({ error: 'Objectif non trouvé' }, 404);
   }
   return c.json({ success: true });
+});
+
+// ==========================================
+// 4b. MATÉRIAUX DU PLANIFICATEUR & INVENTAIRE
+// ==========================================
+const selectCostsStmt = db.prepare('SELECT data_json FROM material_costs WHERE kind = ? AND yatta_id = ?');
+const upsertCostsStmt = db.prepare(`
+  INSERT OR REPLACE INTO material_costs (kind, yatta_id, data_json, updated_at)
+  VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+`);
+
+// Coûts lus depuis le cache SQLite ; à défaut, la fiche Yatta est téléchargée une seule fois puis compactée.
+async function getMaterialCosts(kind, yattaId) {
+  const cached = selectCostsStmt.get(kind, yattaId);
+  if (cached) return JSON.parse(cached.data_json);
+  const costs = extractCosts(await fetchYattaDetail(kind, yattaId), kind);
+  upsertCostsStmt.run(kind, yattaId, JSON.stringify(costs));
+  return costs;
+}
+
+function readInventory() {
+  const inventory = {};
+  for (const row of db.prepare('SELECT material_id, owned FROM material_inventory').all()) {
+    inventory[row.material_id] = row.owned;
+  }
+  return inventory;
+}
+
+app.get('/api/materials/plan', async (c) => {
+  const tier = c.req.query('tier') || 'ALL';
+  if (!['ALL', 'S', 'A', 'B'].includes(tier)) {
+    return c.json({ error: 'Tier invalide (ALL, S, A ou B)' }, 400);
+  }
+  const goals = tier === 'ALL'
+    ? db.prepare('SELECT * FROM upgrade_planner WHERE is_completed = 0').all()
+    : db.prepare('SELECT * FROM upgrade_planner WHERE is_completed = 0 AND tier = ?').all(tier);
+  const travelerElement = db.prepare('SELECT value FROM app_metadata WHERE key = ?').get('traveler_element')?.value || 'Pyro';
+  const inventory = readInventory();
+
+  const results = [];
+  for (const goal of goals) {
+    const kind = goal.target_type === 'weapon' ? 'weapon' : 'character';
+    const targetId = kind === 'weapon' ? goal.weapon_id : goal.character_id;
+    if (!targetId) {
+      results.push({ id: goal.id, tier: goal.tier, name: goal.name, error: 'Objectif sans personnage ni arme associé', materials: [] });
+      continue;
+    }
+    try {
+      const costs = await getMaterialCosts(kind, yattaIdForGoal(goal, travelerElement));
+      results.push({ id: goal.id, tier: goal.tier, name: goal.name, materials: computeRequirements(costs, goal) });
+    } catch (err) {
+      console.error(`[Matériaux] Objectif ${goal.name} (${goal.id}) :`, err.message);
+      results.push({ id: goal.id, tier: goal.tier, name: goal.name, error: err.message, materials: [] });
+    }
+  }
+
+  return c.json({
+    categories: CATEGORY_ORDER.map(id => ({ id, label: CATEGORY_LABELS[id] })),
+    goals: results.map(g => ({ ...g, materials: applyInventory(g.materials, inventory) })),
+    summary: applyInventory(sumRequirements(results.map(g => g.materials)), inventory)
+  });
+});
+
+app.put('/api/inventory/:materialId', async (c) => {
+  const materialId = Number(c.req.param('materialId'));
+  if (!Number.isInteger(materialId) || materialId <= 0) {
+    return c.json({ error: 'Identifiant de matériau invalide' }, 400);
+  }
+  const body = await c.req.json();
+  const owned = body?.owned;
+  if (!Number.isInteger(owned) || owned < 0 || owned > 1_000_000_000) {
+    return c.json({ error: 'Quantité invalide (entier entre 0 et 1 000 000 000)' }, 400);
+  }
+  db.prepare(`
+    INSERT INTO material_inventory (material_id, owned, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
+    ON CONFLICT(material_id) DO UPDATE SET owned = excluded.owned, updated_at = CURRENT_TIMESTAMP
+  `).run(materialId, owned);
+  return c.json({ success: true, material_id: materialId, owned });
 });
 
 // ==========================================

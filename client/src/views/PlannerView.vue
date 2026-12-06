@@ -13,8 +13,12 @@ import {
   updatePlannerItem,
   deletePlannerItem,
   calculatePlannerProgress,
-  getRawCharacterId
+  getRawCharacterId,
+  fetchMaterialsPlan,
+  updateInventoryItem,
+  groupMaterialsByCategory
 } from '../api.js';
+import MaterialList from '../components/MaterialList.vue';
 
 const props = defineProps({
   characters: {
@@ -88,6 +92,91 @@ async function loadPlanner() {
   } finally {
     loading.value = false;
   }
+  await loadMaterials();
+}
+
+// -------------------------------------------------------------
+// MATÉRIAUX REQUIS & INVENTAIRE
+// -------------------------------------------------------------
+const SUMMARY_TIERS = [
+  { id: 'ALL', label: 'Tous' },
+  { id: 'S', label: 'S' },
+  { id: 'A', label: 'A' },
+  { id: 'B', label: 'B' }
+];
+
+const materialsPlan = ref({ categories: [], goals: [], summary: [] });
+const summaryRows = ref([]);
+const inventory = ref({});
+const materialsLoading = ref(false);
+const materialsError = ref('');
+const summaryTier = ref('ALL');
+const showSummary = ref(true);
+const expandedGoals = ref({});
+
+function rememberOwned(rows) {
+  for (const row of rows) inventory.value[row.id] = row.owned;
+}
+
+async function loadMaterials() {
+  materialsLoading.value = true;
+  materialsError.value = '';
+  try {
+    const plan = await fetchMaterialsPlan('ALL');
+    materialsPlan.value = plan;
+    rememberOwned(plan.summary);
+    summaryRows.value = summaryTier.value === 'ALL'
+      ? plan.summary
+      : (await fetchMaterialsPlan(summaryTier.value)).summary;
+  } catch (err) {
+    console.error('Erreur calcul matériaux:', err);
+    materialsError.value = `Calcul des matériaux impossible : ${err.message}`;
+  } finally {
+    materialsLoading.value = false;
+  }
+}
+
+async function selectSummaryTier(tierId) {
+  summaryTier.value = tierId;
+  await loadMaterials();
+}
+
+const summaryGroups = computed(() =>
+  groupMaterialsByCategory(summaryRows.value, materialsPlan.value.categories, inventory.value)
+);
+
+const summaryMissingCount = computed(() =>
+  summaryGroups.value.reduce((sum, g) => sum + g.missingCount, 0)
+);
+
+const goalMaterialsMap = computed(() => {
+  const map = {};
+  for (const goal of materialsPlan.value.goals) {
+    const groups = groupMaterialsByCategory(goal.materials, materialsPlan.value.categories, inventory.value);
+    map[goal.id] = {
+      error: goal.error,
+      groups,
+      missingCount: groups.reduce((sum, g) => sum + g.missingCount, 0)
+    };
+  }
+  return map;
+});
+
+const goalErrors = computed(() => materialsPlan.value.goals.filter(g => g.error));
+
+function toggleGoalMaterials(id) {
+  expandedGoals.value[id] = !expandedGoals.value[id];
+}
+
+async function onUpdateOwned(materialId, owned) {
+  const previous = inventory.value[materialId] || 0;
+  inventory.value[materialId] = owned;
+  try {
+    await updateInventoryItem(materialId, owned);
+  } catch (err) {
+    inventory.value[materialId] = previous;
+    materialsError.value = `Sauvegarde de l'inventaire impossible : ${err.message}`;
+  }
 }
 
 loadPlanner();
@@ -117,6 +206,7 @@ async function toggleCheck(item, field) {
       [field]: item[field],
       is_completed: item.is_completed
     });
+    await loadMaterials();
   } catch (err) {
     console.error('Erreur mise à jour checklist:', err);
   }
@@ -373,6 +463,43 @@ async function handleDeleteGoal() {
 
 <template>
   <div class="planner-view">
+    <!-- Récapitulatif global des matériaux manquants -->
+    <section class="materials-summary">
+      <header class="summary-head">
+        <button type="button" class="summary-toggle" @click="showSummary = !showSummary">
+          <span :class="['summary-chevron', { open: showSummary }]">▸</span>
+          <h2 class="summary-title">Récap matériaux</h2>
+          <span v-if="materialsLoading" class="summary-sub">Calcul…</span>
+          <span v-else-if="summaryMissingCount" class="summary-sub warn">{{ summaryMissingCount }} matériau{{ summaryMissingCount > 1 ? 'x' : '' }} manquant{{ summaryMissingCount > 1 ? 's' : '' }}</span>
+          <span v-else class="summary-sub ok">Tout est prêt</span>
+        </button>
+        <div class="kind-pills">
+          <button
+            v-for="t in SUMMARY_TIERS"
+            :key="t.id"
+            type="button"
+            :class="['kind-btn', { active: summaryTier === t.id }]"
+            @click="selectSummaryTier(t.id)"
+          >
+            {{ t.label }}
+          </button>
+        </div>
+      </header>
+
+      <p v-if="materialsError" class="mat-alert">{{ materialsError }}</p>
+      <p v-for="g in goalErrors" :key="g.id" class="mat-alert">⚠ {{ g.name }} : {{ g.error }}</p>
+
+      <template v-if="showSummary">
+        <p v-if="!materialsLoading && summaryGroups.length === 0" class="summary-empty">
+          Aucun matériau requis pour les objectifs en cours.
+        </p>
+        <MaterialList v-else :groups="summaryGroups" class="summary-list" @update-owned="onUpdateOwned" />
+        <p class="summary-note">
+          Les objectifs terminés et les étapes cochées ne sont pas comptés. EXP en Leçons du héros ; minerai d'amélioration d'arme non calculé.
+        </p>
+      </template>
+    </section>
+
     <!-- 3 Colonnes de Tiers S / A / B -->
     <div class="tiers-grid">
       <section
@@ -559,6 +686,28 @@ async function handleDeleteGoal() {
                     R{{ item.weapon_refinement || 1 }}
                   </span>
                 </div>
+              </template>
+            </div>
+
+            <!-- Matériaux requis pour cet objectif -->
+            <div
+              v-if="goalMaterialsMap[item.id] && (goalMaterialsMap[item.id].error || goalMaterialsMap[item.id].groups.length)"
+              class="goal-materials"
+            >
+              <p v-if="goalMaterialsMap[item.id].error" class="mat-alert">⚠ {{ goalMaterialsMap[item.id].error }}</p>
+              <template v-else>
+                <button type="button" class="goal-mat-toggle" @click="toggleGoalMaterials(item.id)">
+                  <span :class="['summary-chevron', { open: expandedGoals[item.id] }]">▸</span>
+                  Matériaux
+                  <span v-if="goalMaterialsMap[item.id].missingCount" class="goal-mat-count warn">{{ goalMaterialsMap[item.id].missingCount }} manquant{{ goalMaterialsMap[item.id].missingCount > 1 ? 's' : '' }}</span>
+                  <span v-else class="goal-mat-count ok">✓ prêts</span>
+                </button>
+                <MaterialList
+                  v-if="expandedGoals[item.id]"
+                  compact
+                  :groups="goalMaterialsMap[item.id].groups"
+                  @update-owned="onUpdateOwned"
+                />
               </template>
             </div>
           </article>
@@ -950,6 +1099,102 @@ async function handleDeleteGoal() {
   display: flex;
   flex-direction: column;
   gap: 1.5rem;
+}
+
+/* Récap matériaux */
+.materials-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  background: #12151C;
+  border: 1px solid #1F2430;
+}
+
+.summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.summary-toggle,
+.goal-mat-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+
+.summary-title {
+  font-family: var(--font-title);
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.summary-chevron {
+  display: inline-block;
+  color: #8F97AA;
+  transition: transform 0.15s ease;
+}
+
+.summary-chevron.open {
+  transform: rotate(90deg);
+}
+
+.summary-sub,
+.goal-mat-count {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: #8F97AA;
+}
+
+.summary-sub.warn,
+.goal-mat-count.warn {
+  color: #FF7A52;
+}
+
+.summary-sub.ok,
+.goal-mat-count.ok {
+  color: #7CF0D0;
+}
+
+.summary-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 1rem 1.5rem;
+  align-items: start;
+}
+
+.summary-empty,
+.summary-note {
+  font-size: 0.75rem;
+  color: #6E768A;
+}
+
+.mat-alert {
+  font-size: 0.75rem;
+  color: #FF7A52;
+}
+
+.goal-materials {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding-top: 0.65rem;
+  border-top: 1px dashed #1F2430;
+}
+
+.goal-mat-toggle {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #E7E9EE;
 }
 
 .tiers-grid {

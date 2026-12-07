@@ -1565,6 +1565,7 @@ async function handleSaveNewWish() {
 
 .wish-dialog {
   width: 780px;
+  max-width: 100%;
   max-height: 90vh;
   background: #10131A;
   border: 1px solid #262B38;
@@ -1953,5 +1954,52 @@ async function handleSaveNewWish() {
   color: #0B0D12;
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+@media (max-width: 900px) {
+  .wishlist-layout {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .wishlist-sidebar {
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .priority-path-banner {
+    flex-wrap: wrap;
+    padding: 0.9rem 1rem;
+  }
+
+  .path-scroll-area {
+    flex-basis: 100%;
+  }
+
+  .path-done-msg {
+    white-space: normal;
+  }
+
+  /* Ligne de vœu : identité sur la 1re ligne, actions en dessous */
+  .wish-row-card {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+    padding: 0.8rem 0.9rem;
+  }
+
+  .wish-main-info {
+    flex-basis: calc(100% - 26px - 44px - 1.3rem);
+  }
+
+  .modal-backdrop {
+    padding: 0.5rem;
+  }
+
+  .wish-dialog {
+    max-height: 96vh;
+    padding: 1rem;
+    border-radius: 16px;
+  }
 }
 </style>

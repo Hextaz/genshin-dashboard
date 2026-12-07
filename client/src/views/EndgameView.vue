@@ -2197,4 +2197,34 @@ const filteredRoster = computed(() => {
     max-height: 420px;
   }
 }
+
+@media (max-width: 640px) {
+  .top-controls-left {
+    flex-wrap: wrap;
+    width: 100%;
+    gap: 0.6rem;
+  }
+
+  .mode-tabs-wrap {
+    width: 100%;
+  }
+
+  .mode-tab {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.1rem;
+    padding: 0.5rem 0.6rem;
+    text-align: center;
+  }
+
+  .btn-swap-teams {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .slots-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 </style>

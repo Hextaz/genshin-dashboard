@@ -177,4 +177,12 @@ function onOwnedChange(item, event) {
   width: 24px;
   height: 24px;
 }
+
+@media (max-width: 640px) {
+  .mat-row,
+  .compact .mat-row {
+    grid-template-columns: 24px minmax(0, 1fr) auto 64px 52px;
+    gap: 0.4rem;
+  }
+}
 </style>

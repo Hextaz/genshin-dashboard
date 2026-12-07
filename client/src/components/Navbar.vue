@@ -1,5 +1,7 @@
 <script setup>
-defineProps({
+import { nextTick, ref, watch } from 'vue';
+
+const props = defineProps({
   currentView: {
     type: String,
     required: true
@@ -11,6 +13,14 @@ defineProps({
 });
 
 defineEmits(['change-view']);
+
+// Sur mobile, la barre d'onglets défile horizontalement : on garde l'onglet actif visible.
+const navLinksEl = ref(null);
+watch(() => props.currentView, async () => {
+  await nextTick();
+  const active = navLinksEl.value.querySelector('.nav-button.active');
+  if (active) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+});
 
 const navItems = [
   { id: 'characters', label: 'Personnages & Builds', kicker: 'Vue 1 · Loadouts' },
@@ -38,7 +48,7 @@ const navItems = [
       </div>
 
       <!-- Navigation tabs -->
-      <nav class="nav-links" aria-label="Navigation principale">
+      <nav ref="navLinksEl" class="nav-links" aria-label="Navigation principale">
         <button
           v-for="item in navItems"
           :key="item.id"
@@ -210,6 +220,33 @@ const navItems = [
 @media (max-width: 1024px) {
   .nav-summary {
     display: none;
+  }
+}
+
+/* Mobile : logo sur sa ligne, onglets pleine largeur défilant horizontalement */
+@media (max-width: 720px) {
+  .nav-container {
+    flex-wrap: wrap;
+    gap: 0.6rem;
+    padding: 0.6rem 1rem;
+  }
+
+  .nav-links {
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+
+  .nav-links::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-button {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 0 0.85rem;
+    scroll-snap-align: start;
   }
 }
 </style>

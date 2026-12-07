@@ -1167,7 +1167,7 @@ async function handleDeleteGoal() {
 
 .summary-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr));
   gap: 1rem 1.5rem;
   align-items: start;
 }
@@ -2086,5 +2086,64 @@ async function handleDeleteGoal() {
   color: #0B0D12;
   font-size: 0.85rem;
   font-weight: 700;
+}
+
+/* Responsive */
+@media (max-width: 900px) {
+  .tiers-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dialog-layout {
+    flex-direction: column;
+  }
+
+  .dialog-pick-column {
+    width: 100%;
+  }
+}
+
+@media (max-width: 640px) {
+  .materials-summary {
+    padding: 0.85rem;
+  }
+
+  .tier-column {
+    padding: 0.9rem;
+  }
+
+  .modal-backdrop {
+    padding: 0.5rem;
+  }
+
+  .planner-dialog {
+    max-width: 100%;
+    max-height: 96vh;
+    padding: 1rem;
+    border-radius: 16px;
+  }
+
+  .dialog-header,
+  .header-left {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+
+  .dialog-chars-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .dialog-weapons-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .talent-row-card {
+    flex-wrap: wrap;
+  }
+
+  .dialog-footer {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
 }
 </style>
